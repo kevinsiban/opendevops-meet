@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ROLE_LABEL, api, fmt } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { useConfirm } from '../components/Dialog.jsx';
 
 const ROLES = [
   ['membre', 'Membre', 'Rejoint les réunions auxquelles il est invité ; ne crée pas de salon'],
@@ -12,6 +13,7 @@ const EMPTY = { nom: '', identifiant: '', email: '', role: 'membre' };
 
 export default function Users() {
   const { user: me } = useAuth();
+  const confirm = useConfirm();
   const [users, setUsers] = useState([]);
   const [q, setQ] = useState('');
   const [form, setForm] = useState(EMPTY);
@@ -72,7 +74,8 @@ export default function Users() {
                       onChange={(e) => { const a = e.target.value; e.target.value = '';
                         if (a === 'role') setEdit(u.id);
                         if (a === 'lien') resend(u);
-                        if (a === 'off' && window.confirm(`Désactiver le compte de ${u.nom} ?`)) patch(u, { actif: false }, 'Compte désactivé.');
+                        if (a === 'off') confirm({ titre: `Désactiver le compte de ${u.nom} ?`, message: 'La personne ne pourra plus se connecter. Ses salons et l’historique sont conservés ; vous pourrez réactiver le compte plus tard.', confirmer: 'Désactiver', danger: true })
+                          .then((ok) => ok && patch(u, { actif: false }, 'Compte désactivé.'));
                         if (a === 'on') patch(u, { actif: true }, 'Compte réactivé.'); }}>
                       <option value="">Actions…</option>
                       {u.id !== me.id && <option value="role">Changer le rôle</option>}

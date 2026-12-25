@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, colorFor, fromLocalInput, initials, toLocalInput } from '../api.js';
+import { useConfirm } from '../components/Dialog.jsx';
 import { RecordingLine } from '../components/Recording.jsx';
 import { useAuth } from '../auth.jsx';
 
@@ -27,6 +28,7 @@ export default function RoomForm({ adminBack = false }) {
   const { id } = useParams();
   const { user } = useAuth();
   const nav = useNavigate();
+  const confirm = useConfirm();
   const editing = Boolean(id);
   const [room, setRoom] = useState({
     nom: '', description: '', type: 'programme', debut: defaultStart(), duree_min: 60,
@@ -81,7 +83,12 @@ export default function RoomForm({ adminBack = false }) {
   };
 
   const remove = async () => {
-    if (!window.confirm('Supprimer ce salon ? Les invités d’une réunion à venir seront prévenus de l’annulation.')) return;
+    const ok = await confirm({
+      titre: `Supprimer « ${room.nom} » ?`,
+      message: room.invites.length ? 'Les invités d’une réunion à venir recevront un e-mail d’annulation. Cette action est définitive.' : 'Cette action est définitive.',
+      confirmer: 'Supprimer le salon', danger: true,
+    });
+    if (!ok) return;
     try { await api.del(`/api/rooms/${id}`); nav(back); } catch (ex) { setErr(ex.message); }
   };
 

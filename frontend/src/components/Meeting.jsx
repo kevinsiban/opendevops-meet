@@ -2,6 +2,7 @@ import '@livekit/components-styles';
 import { LiveKitRoom, PreJoin, VideoConference, useIsRecording, useParticipants } from '@livekit/components-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useConfirm } from './Dialog.jsx';
 import { Logo } from './Layout.jsx';
 
 // Écran « avant d'entrer » : aperçu caméra, choix des périphériques, nom.
@@ -25,6 +26,7 @@ export function DevicePreview({ name, joinLabel, onJoin, micOff, disabled }) {
 
 function ManagerPanel({ roomId }) {
   const participants = useParticipants();
+  const confirm = useConfirm();
   const [waiting, setWaiting] = useState([]);
   const [msg, setMsg] = useState('');
 
@@ -40,7 +42,11 @@ function ManagerPanel({ roomId }) {
     await api.post(`/api/rooms/${roomId}/waiting/${id}/${d}`);
     setWaiting((w) => w.filter((x) => x.id !== id));
   };
-  const act = async (identity, action) => {
+  const act = async (identity, action, nom) => {
+    if (action === 'exclure' && !(await confirm({
+      titre: `Exclure ${nom} ?`, message: 'Cette personne quitte immédiatement la réunion. Elle pourra demander à revenir par le lien d’invitation.',
+      confirmer: 'Exclure', danger: true,
+    }))) return;
     try {
       await api.post(`/api/rooms/${roomId}/participants/${encodeURIComponent(identity)}/${action}`);
       setMsg(action === 'exclure' ? 'Participant exclu.' : 'Micro coupé.');
@@ -69,7 +75,7 @@ function ManagerPanel({ roomId }) {
           {!p.isLocal && (
             <span className="acts">
               <button className="btn small" disabled={!p.isMicrophoneEnabled} onClick={() => act(p.identity, 'couper-micro')}>Couper</button>
-              <button className="btn small" onClick={() => act(p.identity, 'exclure')}>Exclure</button>
+              <button className="btn small" onClick={() => act(p.identity, 'exclure', p.name || p.identity)}>Exclure</button>
             </span>
           )}
         </div>
@@ -99,8 +105,14 @@ function RecordingControls({ roomId, manage }) {
 // Réunion en cours : composants LiveKit (grille, micro, caméra, partage d'écran, discussion).
 export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave }) {
   const [panel, setPanel] = useState(manage);
+  const confirm = useConfirm();
   const end = async () => {
-    if (!window.confirm('Terminer la réunion pour tous les participants ?')) return;
+    const ok = await confirm({
+      titre: 'Terminer la réunion pour tous ?',
+      message: 'Tous les participants seront déconnectés. Si un enregistrement est en cours, il sera arrêté et disponible 7 jours au téléchargement.',
+      confirmer: 'Terminer la réunion', danger: true,
+    });
+    if (!ok) return;
     await api.post(`/api/rooms/${roomId}/end`).catch(() => {});
     onLeave();
   };

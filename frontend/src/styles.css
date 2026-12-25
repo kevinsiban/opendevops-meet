@@ -202,3 +202,16 @@ table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
 .badge.rec::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 .meeting .badge.rec { background: #3A1E1E; color: #FF8A80; }
+
+/* Boîtes de dialogue */
+.dlg-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(20, 21, 24, .55); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 20px; animation: dlg-fond .15s ease-out; }
+.dlg { width: 100%; max-width: 440px; background: #fff; color: var(--texte); border-radius: 16px; border-top: 4px solid var(--orange); box-shadow: 0 24px 60px rgba(0, 0, 0, .28); padding: 24px; display: grid; grid-template-columns: auto 1fr; gap: 16px 16px; font-family: var(--corps); animation: dlg-entree .18s ease-out; }
+.dlg-icone { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--orange-pale); color: #B34700; }
+.dlg-icone.danger { background: var(--rouge-pale); color: var(--rouge); }
+.dlg:has(.dlg-icone.danger) { border-top-color: var(--rouge); }
+.dlg-texte h2 { font-family: var(--titre); font-size: 18px; font-weight: 600; margin: 2px 0 0; }
+.dlg-texte p { margin: 8px 0 0; font-size: 14px; line-height: 1.55; color: var(--texte-2); }
+.dlg-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.btn.danger-plein { background: var(--rouge); border-color: var(--rouge); color: #fff; }
+@keyframes dlg-fond { from { opacity: 0; } }
+@keyframes dlg-entree { from { opacity: 0; transform: translateY(8px) scale(.98); } }

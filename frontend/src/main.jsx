@@ -7,6 +7,7 @@ import History from './admin/History.jsx';
 import Settings from './admin/Settings.jsx';
 import Users from './admin/Users.jsx';
 import { AuthProvider, RequireAuth } from './auth.jsx';
+import { ConfirmProvider } from './components/Dialog.jsx';
 import { AdminLayout, UserLayout } from './components/Layout.jsx';
 import { GuestJoin, MemberJoin } from './pages/Join.jsx';
 import { Activate, Login } from './pages/Login.jsx';
@@ -23,6 +24,7 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
+        <ConfirmProvider>
         <Routes>
           <Route path="/connexion" element={<Login />} />
           <Route path="/activer/:token" element={<Activate />} />
@@ -44,6 +46,7 @@ createRoot(document.getElementById('root')).render(
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </ConfirmProvider>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,
