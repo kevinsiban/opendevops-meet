@@ -175,6 +175,21 @@ def update_room(room_id: int, data: RoomPatch, tasks: BackgroundTasks,
     return room_out(db, room, user)
 
 
+@router.post("/rooms/{room_id}/notify")
+def resend_invitations(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Renvoie l'invitation à tous les invités (par exemple après un échec d'envoi)."""
+    room = managed_room(db, room_id, user)
+    if not room.invites:
+        raise HTTPException(400, "Ce salon n'a aucun invité.")
+    notify_room(room.id, "invitation")
+    db.expire_all()
+    room = db.get(Room, room_id)
+    sent = sum(1 for i in room.invites if i.notifie_at is not None)
+    if sent == 0:
+        raise HTTPException(502, "Aucune invitation n'est partie : consultez le journal de l'API (meet.mail).")
+    return {"envoyees": sent, "total": len(room.invites)}
+
+
 @router.delete("/rooms/{room_id}")
 async def cancel_room(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
                       db: Session = Depends(get_db)):

@@ -380,3 +380,49 @@ def test_adresse_publique_avec_port(env, monkeypatch):
     assert s.secure_cookies is True
     monkeypatch.setenv("MEET_PUBLIC_URL", "")  # vide : on garde la valeur du fichier de configuration
     assert load_settings().public_url == "http://localhost:8080"
+
+
+def test_invitation_part_meme_sans_base_des_fuseaux(app_ctx, monkeypatch):
+    """Image Docker « slim » sans fuseaux horaires : l'invitation doit partir quand même."""
+    from app import mailer
+
+    def introuvable(key):
+        raise mailer.ZoneInfoNotFoundError(key) if hasattr(mailer, "ZoneInfoNotFoundError") else KeyError(key)
+    monkeypatch.setattr(mailer, "ZoneInfo", introuvable)
+    orga, tmp = app_ctx["client"]("orga"), app_ctx["tmp"]
+    new_room(orga)
+    m = mails(tmp)
+    assert sorted(x["To"] for x in m) == ["client@exemple.ci", "membre@opendevops-groupe.net"]
+    assert "(UTC)" in m[0].get_body(("plain",)).get_content()
+
+
+def test_fuseau_present_dans_l_image():
+    """Le paquet tzdata fournit la base des fuseaux à l'image Docker."""
+    import tzdata  # noqa: F401
+    from zoneinfo import ZoneInfo
+    assert ZoneInfo("Africa/Abidjan").key == "Africa/Abidjan"
+
+
+def test_renvoyer_les_invitations_apres_un_echec(app_ctx, monkeypatch):
+    from app import mailer
+    orga = app_ctx["client"]("orga")
+    vrai_envoi = mailer._send
+    monkeypatch.setattr(mailer, "_send", lambda *a, **k: (_ for _ in ()).throw(OSError("553 expéditeur refusé")))
+    room = new_room(orga, type="immediat", debut=None)
+    assert not any(i["notifie"] for i in orga.get(f"/api/rooms/{room['id']}").json()["invites"])
+    assert orga.post(f"/api/rooms/{room['id']}/notify").status_code == 502
+    monkeypatch.setattr(mailer, "_send", vrai_envoi)
+    r = orga.post(f"/api/rooms/{room['id']}/notify")
+    assert r.json() == {"envoyees": 2, "total": 2}
+    assert all(i["notifie"] for i in orga.get(f"/api/rooms/{room['id']}").json()["invites"])
+    assert app_ctx["client"]("orga2").post(f"/api/rooms/{room['id']}/notify").status_code == 404
+
+
+def test_statut_d_un_salon_immediat(app_ctx):
+    orga = app_ctx["client"]("orga")
+    room = new_room(orga, type="immediat", debut=None)
+    assert room["statut"] == "immediat"
+    orga.post(f"/api/rooms/{room['id']}/start")
+    assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] == "en_cours"
+    orga.post(f"/api/rooms/{room['id']}/end")
+    assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] == "termine"

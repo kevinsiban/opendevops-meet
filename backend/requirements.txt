@@ -5,3 +5,4 @@ pyjwt==2.15.1
 livekit-api==2.1.0
 pyyaml==6.0.3
 email-validator==2.4.0
+tzdata==2026.6

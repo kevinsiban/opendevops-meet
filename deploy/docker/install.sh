@@ -27,6 +27,13 @@ LIVEKIT_TCP_PORT=${LIVEKIT_TCP_PORT:-7881}
 LIVEKIT_UDP_PORT=${LIVEKIT_UDP_PORT:-7882}
 ENREGISTREMENT=${ENREGISTREMENT:-oui}
 
+# Adresse IP publique annoncée par LiveKit : détectée si install.conf ne la donne pas
+if [ -z "${IP_PUBLIQUE:-}" ]; then
+  IP_PUBLIQUE=$(curl -4 -fsS --max-time 10 https://ifconfig.me 2>/dev/null || true)
+  [ -n "$IP_PUBLIQUE" ] || die "IP_PUBLIQUE vide dans install.conf et détection impossible : renseignez-la."
+  echo "Adresse IP publique détectée : $IP_PUBLIQUE"
+fi
+
 if [ "$PORT" = "443" ]; then SITE="$DOMAINE"; URL="https://$DOMAINE"; else SITE="$DOMAINE:$PORT"; URL="https://$DOMAINE:$PORT"; fi
 
 etape "Docker"
@@ -61,14 +68,17 @@ if [ ! -f .env ]; then
   set_env MEET_SITE "$SITE"
   set_env MEET_PUBLIC_URL "$URL"
   set_env ACME_HTTP_PORT 80
-  set_env LIVEKIT_NODE_IP "${IP_PUBLIQUE:-127.0.0.1}"
+  set_env LIVEKIT_NODE_IP "$IP_PUBLIQUE"
   set_env LIVEKIT_TCP_PORT "$LIVEKIT_TCP_PORT"
   set_env LIVEKIT_UDP_PORT "$LIVEKIT_UDP_PORT"
   chmod 0600 .env
   echo "Créé : .env (clés générées ; renseignez SMTP_PASSWORD)."
-  [ -n "${IP_PUBLIQUE:-}" ] || echo "Attention : IP_PUBLIQUE est vide dans install.conf ; renseignez LIVEKIT_NODE_IP dans .env."
 else
   echo "Conservé : .env existant"
+  if grep -q '^LIVEKIT_NODE_IP=127.0.0.1$' .env; then
+    sed -i "s#^LIVEKIT_NODE_IP=.*#LIVEKIT_NODE_IP=$IP_PUBLIQUE#" .env
+    echo "Corrigé : LIVEKIT_NODE_IP valait 127.0.0.1, remplacé par $IP_PUBLIQUE."
+  fi
 fi
 sed -i "s#^public_url:.*#public_url: $URL#" config/meet.yaml
 

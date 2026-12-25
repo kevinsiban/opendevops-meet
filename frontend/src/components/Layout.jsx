@@ -89,5 +89,6 @@ export function StatusBadge({ statut, debut, depuis }) {
   if (statut === 'en_cours') return <span className="badge live">En cours</span>;
   if (statut === 'permanent') return <span className="badge">Permanent</span>;
   if (statut === 'termine') return <span className="badge">Terminé</span>;
+  if (statut === 'immediat') return <span className="badge prog">Immédiat</span>;
   return <span className="badge prog">Programmé</span>;
 }

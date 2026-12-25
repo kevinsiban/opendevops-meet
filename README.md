@@ -142,6 +142,251 @@ Renseignez ensuite `SMTP_PASSWORD` dans `.env`, puis lancez `docker compose up -
 
 Dans les deux modes, Caddy obtient le certificat HTTPS tout seul. Dans **Administration > Paramètres**, cliquez **Envoyer un e-mail de test**.
 
+## Récupérer le code sur le serveur (GitHub)
+
+GitHub refuse le mot de passe du compte pour `git clone` en HTTPS. Sur un serveur, utilisez une **clé de déploiement** : elle est en lecture seule et limitée à ce dépôt. Ne collez jamais une clé ou un jeton dans un ticket ou une conversation.
+
+1. Sur le serveur, créez la clé et affichez sa partie publique :
+   ```bash
+   ssh-keygen -t ed25519 -C "deploy opendevops-meet" -f ~/.ssh/opendevops_meet -N ""
+   cat ~/.ssh/opendevops_meet.pub
+   ```
+2. Sur GitHub, ouvrez le dépôt, puis **Settings > Deploy keys > Add deploy key**. Collez le contenu du fichier `.pub` et laissez « Allow write access » décoché.
+3. Sur le serveur, indiquez à SSH quelle clé utiliser, puis clonez :
+   ```bash
+   printf 'Host github.com\n  IdentityFile ~/.ssh/opendevops_meet\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+   chmod 600 ~/.ssh/config
+   git clone git@github.com:kevinsiban/opendevops-meet.git
+   ```
+   Les mises à jour se font ensuite avec `git pull`.
+
+Autre possibilité : un jeton d'accès « fine-grained » (**Settings > Developer settings > Personal access tokens**), limité à ce dépôt, avec **Contents : Read-only** et une date d'expiration. Il se colle à la place du mot de passe au moment du `git clone` en HTTPS.
+
+## Certificat HTTPS
+
+### Par défaut : Let's Encrypt, sans rien à faire
+
+Caddy obtient le certificat de `meet.opendevops-groupe.net` au premier démarrage, puis le renouvelle tout seul. Trois conditions :
+- le nom pointe vers l'adresse IP publique du serveur. Les deux commandes `dig +short meet.opendevops-groupe.net` et `curl -s https://ifconfig.me` doivent afficher la même adresse ;
+- Let's Encrypt doit pouvoir joindre Caddy, soit sur le port **80** (validation HTTP), soit sur le port **443** quand l'application y est servie (validation TLS) ;
+- aucun autre programme ne répond à la place de Caddy sur ces ports.
+
+Pour suivre l'obtention du certificat :
+```bash
+docker compose logs -f web 2>&1 | grep -iE 'certificate obtained|challenge failed'   # mode Docker
+journalctl -u caddy -f | grep -iE 'certificate obtained|challenge failed'             # mode natif
+```
+Le message « certificate obtained successfully » confirme le succès. Des lignes « acme-staging » après un échec sont normales : Caddy se rabat sur le serveur de test de Let's Encrypt, puis il revient au vrai certificat dès qu'une validation réussit.
+
+### Le port 80 ou 443 est déjà utilisé par un autre serveur web
+
+Symptômes :
+- au démarrage : `failed to bind host port 0.0.0.0:80/tcp: address already in use` ;
+- dans le navigateur : `SSL_ERROR_INTERNAL_ERROR_ALERT`, parce que Caddy n'a pas encore de certificat ;
+- dans le journal : `challenge failed` avec `404` (validation HTTP) ou `Server only speaks HTTP, not TLS` (validation TLS).
+
+1. Repérez le programme qui occupe le port :
+   ```bash
+   sudo ss -ltnp 'sport = :80'
+   sudo ss -ltnp 'sport = :443'
+   ```
+   S'il ne sert à rien (un Apache installé par défaut, par exemple), arrêtez-le avec `sudo systemctl disable --now apache2` et relancez `docker compose up -d`. S'il sert d'autres sites, gardez-le et suivez les étapes 2 à 5.
+2. Dans `.env`, mettez `ACME_HTTP_PORT=18080`. Caddy reçoit alors les validations sur ce port, en local.
+3. Faites relayer les validations par le serveur web existant.
+
+   **nginx** : créez `/etc/nginx/sites-available/meet`.
+   ```nginx
+   server {
+       listen 80;
+       server_name meet.opendevops-groupe.net;
+       location /.well-known/acme-challenge/ {
+           proxy_pass http://127.0.0.1:18080;
+           proxy_set_header Host $host;
+       }
+       location / { return 301 https://$host:8443$request_uri; }
+   }
+   ```
+   ```bash
+   sudo ln -s /etc/nginx/sites-available/meet /etc/nginx/sites-enabled/meet
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+   **Apache** : activez le relais avec `sudo a2enmod proxy proxy_http`, puis créez `/etc/apache2/sites-available/meet.conf`.
+   ```apache
+   <VirtualHost *:80>
+       ServerName meet.opendevops-groupe.net
+       ProxyPreserveHost On
+       ProxyPass /.well-known/acme-challenge/ http://127.0.0.1:18080/.well-known/acme-challenge/
+       Redirect permanent / https://meet.opendevops-groupe.net:8443/
+   </VirtualHost>
+   ```
+   ```bash
+   sudo a2ensite meet && sudo apachectl configtest && sudo systemctl reload apache2
+   ```
+   Remplacez `8443` par le port de l'application (`PORT` dans `deploy/install.conf`).
+4. Vérifiez que le relais arrive bien à Caddy :
+   ```bash
+   docker compose up -d
+   curl -sI http://meet.opendevops-groupe.net/.well-known/acme-challenge/test | grep -i '^server'
+   ```
+   La réponse doit être `Server: Caddy`. Sinon, un autre bloc du serveur web capte encore le domaine : vérifiez la liste des sites actifs (`ls /etc/nginx/sites-enabled` ou `ls /etc/apache2/sites-enabled`).
+5. Relancez la demande sans attendre la tentative suivante, puis suivez le journal (voir plus haut) :
+   ```bash
+   docker compose restart web
+   ```
+
+En **mode natif**, le relais est le même. Caddy écoute alors le port 80 lui-même : s'il est pris, laissez le serveur web existant relayer vers un port local libre, déclaré avec `http_port` dans les options globales de `/etc/caddy/Caddyfile`.
+
+### Utiliser votre propre certificat
+
+Il vous faut deux fichiers PEM : `fullchain.pem` (le certificat et les intermédiaires) et `privkey.pem` (la clé privée). Avec votre propre certificat, Let's Encrypt et le port 80 ne servent plus. En revanche, le renouvellement est à votre charge : remplacez les fichiers, puis rechargez Caddy.
+
+**Mode natif**
+```bash
+sudo install -d -o root -g caddy -m 0750 /etc/meet/tls
+sudo install -o root -g caddy -m 0644 fullchain.pem /etc/meet/tls/fullchain.pem
+sudo install -o root -g caddy -m 0640 privkey.pem /etc/meet/tls/privkey.pem
+```
+Dans `/etc/caddy/Caddyfile`, ajoutez après `encode gzip` :
+```
+	tls /etc/meet/tls/fullchain.pem /etc/meet/tls/privkey.pem
+```
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+```
+Attention : relancer `deploy/debian/install.sh` réécrit `/etc/caddy/Caddyfile`. Il faut alors rajouter cette ligne.
+
+**Mode Docker**
+1. Placez les fichiers dans `meet/certs/` et ajoutez `certs/` à `.gitignore`, pour que la clé ne soit jamais versionnée.
+2. Dans `docker-compose.yml`, service `web`, ajoutez le volume `- ./certs:/certs:ro`.
+3. Dans `frontend/Caddyfile`, ajoutez `tls /certs/fullchain.pem /certs/privkey.pem` après `encode gzip`.
+4. Relancez : `docker compose up -d --build web`.
+
+## Dépannage de la visio en production
+
+### On entre dans la réunion, puis on est déconnecté au bout de quelques secondes
+
+La connexion à la page et la signalisation fonctionnent, mais le flux audio et vidéo n'arrive pas à s'établir. LiveKit coupe alors la session. Dans la console du navigateur (F12), on voit en général « could not establish pc connection » ou « ICE failed ».
+
+**1. Adresse IP annoncée par LiveKit (cause la plus fréquente)**
+
+LiveKit doit annoncer l'adresse IP publique du serveur. Avec `127.0.0.1`, le navigateur cherche le flux sur son propre poste.
+```bash
+grep '^LIVEKIT_NODE_IP=' .env          # mode Docker (cette ligne ne contient pas de secret)
+curl -4 -s https://ifconfig.me; echo  # adresse publique du serveur
+```
+Si les deux adresses diffèrent, corrigez la valeur (remplacez l'adresse d'exemple par celle affichée par `ifconfig.me`) :
+```bash
+sed -i 's/^LIVEKIT_NODE_IP=.*/LIVEKIT_NODE_IP=180.149.197.182/' .env
+docker compose up -d livekit
+```
+Le script `deploy/docker/install.sh` fait cette correction tout seul : quand `IP_PUBLIQUE` est vide dans `install.conf`, il détecte l'adresse, et il remplace un `127.0.0.1` resté dans un `.env` existant.
+
+En **mode natif**, l'adresse est dans `/etc/meet/livekit.yaml`. Indiquez `IP_PUBLIQUE` dans `deploy/install.conf` et relancez `sudo bash deploy/debian/install.sh`. Si `IP_PUBLIQUE` reste vide, LiveKit détermine lui-même son adresse publique (`use_external_ip`).
+
+**2. Ports média fermés**
+
+Le flux passe par le port UDP 7882, ou à défaut par le port TCP 7881 (valeurs de `LIVEKIT_UDP_PORT` et `LIVEKIT_TCP_PORT`).
+```bash
+sudo ss -lunp | grep 7882
+sudo ss -ltnp | grep 7881
+sudo ufw status 2>/dev/null; sudo iptables -L INPUT -n | head -20
+```
+S'ils sont filtrés, ouvrez-les sur le serveur :
+```bash
+sudo ufw allow 7881/tcp
+sudo ufw allow 7882/udp
+```
+Ouvrez-les aussi sur le pare-feu de l'hébergeur, souvent réglé dans son interface web.
+
+**3. Journal de LiveKit**
+
+Reproduisez la déconnexion, puis :
+```bash
+docker compose logs --since 5m livekit 2>&1 | grep -iE 'ice|fail|disconnect|participant|error' | tail -30   # mode Docker
+journalctl -u livekit --since "5 min ago" | grep -iE 'ice|fail|disconnect|participant|error' | tail -30     # mode natif
+```
+
+## Tester l'envoi des e-mails en production
+
+Les commandes ci-dessous sont celles du mode Docker, lancées sur le serveur depuis le dossier `meet`. L'équivalent en mode natif est donné en fin de section.
+
+**1. Vérifier la configuration**
+- `.env` doit contenir `MEET_CONFIG_FILE=meet.yaml`. Avec `meet.local.yaml`, les e-mails ne partent pas : ils sont enregistrés dans `data/mails`.
+- Dans `config/meet.yaml`, la section `smtp` doit avoir `enabled: true`, avec le bon `host` et le bon `port`. `security` vaut `starttls` pour le port 587 et `ssl` pour le port 465.
+- `username` et `from_address` doivent désigner le même compte, ou une adresse que ce compte a le droit d'utiliser (voir l'erreur 553 plus bas).
+- `SMTP_PASSWORD` doit être renseigné. Pour le vérifier sans afficher la valeur :
+  ```bash
+  grep -c '^SMTP_PASSWORD=.\+' .env     # doit afficher 1
+  ```
+- Après toute modification :
+  ```bash
+  docker compose up -d --force-recreate api
+  ```
+
+**2. Tester la connexion au serveur de messagerie, depuis le conteneur de l'API**
+```bash
+docker compose exec api python -c "
+import smtplib, ssl
+s = smtplib.SMTP('smtp.opendevops-groupe.net', 587, timeout=15)
+s.starttls(context=ssl.create_default_context())
+print('Connexion et chiffrement : OK')
+s.quit()"
+```
+Adaptez l'hôte et le port. Pour le port 465, utilisez `smtplib.SMTP_SSL('…', 465, timeout=15)`, sans `starttls`.
+
+**3. Envoyer un e-mail de test depuis l'application**
+1. Ouvrez **Administration > Paramètres**. Le bloc « E-mails » doit indiquer « Mot de passe : défini ».
+2. Cliquez **Envoyer un e-mail de test**. Il part vers l'adresse de votre compte administrateur.
+3. Suivez l'envoi dans le journal :
+   ```bash
+   docker compose logs --since 5m api 2>&1 | grep -iE 'meet.mail|smtp|Échec' | tail -20
+   ```
+
+**4. Tester le parcours réel**
+1. Créez un compte de test : l'e-mail d'activation doit arriver.
+2. Créez un salon programmé en invitant une adresse externe à laquelle vous avez accès : l'invitation doit arriver avec le lien, le code et le fichier d'agenda.
+3. Changez l'heure du salon : un e-mail « Réunion modifiée » doit arriver.
+4. Supprimez le salon : un e-mail « Réunion annulée » doit arriver.
+
+**Erreurs fréquentes**
+
+| Message dans le journal | Cause | Correction |
+| --- | --- | --- |
+| `timed out`, `Connection refused` | Port d'envoi bloqué en sortie, par le pare-feu ou par l'hébergeur | Faites ouvrir le port 587 (ou 465) par l'hébergeur, ou changez de port |
+| `535 Authentication failed` | Identifiant ou mot de passe refusé | Vérifiez `username` et `SMTP_PASSWORD` |
+| `553 … Sender address rejected: not owned by user …` | `from_address` n'appartient pas au compte connecté (`username`) | Mettez la même adresse dans `username` et `from_address`, ou utilisez un compte dédié |
+| Erreur de certificat | Le nom d'hôte ne correspond pas au certificat du serveur de messagerie | Utilisez le nom d'hôte exact donné par le fournisseur |
+
+Pour l'erreur 553, le mieux est un compte d'envoi propre à Meet, par exemple `meet@opendevops-groupe.net` ou `no-reply@opendevops-groupe.net` :
+1. Créez-le chez votre fournisseur de messagerie.
+2. Mettez cette adresse dans `username` et `from_address`.
+3. Mettez son mot de passe dans `SMTP_PASSWORD`.
+4. Ajoutez dans la zone DNS de `opendevops-groupe.net` les entrées SPF et DKIM du fournisseur.
+
+En attendant, vous pouvez expédier avec l'adresse du compte existant. Les invités verront alors ce domaine comme expéditeur.
+
+**E-mails en courrier indésirable.** Vérifiez SPF, DKIM et DMARC pour le domaine expéditeur. Dans Gmail, « Afficher l'original » indique si chacun est passé.
+
+**Mode natif.** Les mêmes étapes s'appliquent, avec ces équivalents :
+- configuration : `/etc/meet/meet.yaml` et `/etc/meet/meet.env`, puis `sudo systemctl restart meet-api` ;
+- test de connexion : `/opt/meet/venv/bin/python -c "…"` ;
+- journal : `journalctl -u meet-api --since "5 min ago"`.
+
+## Dépannage du poste Windows (Docker Desktop)
+
+**`request returned 500 Internal Server Error … dockerDesktopLinuxEngine`**
+
+C'est le moteur Docker qui ne répond pas, et non le projet. Si `docker version` n'affiche pas de section `Server`, procédez dans l'ordre :
+1. Quittez Docker Desktop (clic droit sur l'icône, puis « Quit Docker Desktop »).
+2. Dans PowerShell, lancez `wsl --shutdown`.
+3. Relancez Docker Desktop et attendez « Engine running ».
+4. Si cela ne suffit pas, lancez `wsl --update` dans PowerShell en administrateur.
+5. En dernier recours, utilisez le menu « Troubleshoot » de Docker Desktop.
+
+Si `docker version` affiche `OS/Arch: windows/amd64` dans la section `Server`, passez en « Linux containers » depuis l'icône Docker.
+
 ## Exploitation
 
 - **Sauvegarde** : `data/meet.db` (comptes, salons, historique). Les enregistrements sont temporaires et ne se sauvegardent pas.

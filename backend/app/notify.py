@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
 from . import mailer
 from .db import Room, SessionLocal, utcnow
+
+log = logging.getLogger("meet.mail")
 
 
 def notify_room(room_id: int, kind: str, invite_ids: list[int] | None = None,
@@ -15,6 +19,8 @@ def notify_room(room_id: int, kind: str, invite_ids: list[int] | None = None,
         room = db.get(Room, room_id)
         if not room:
             return
+        log.info("Notification « %s » du salon %s : %s invité(s)", kind, room_id,
+                 len(room.invites) if invite_ids is None else len(invite_ids))
         for inv in room.invites:
             if invite_ids is not None and inv.id not in invite_ids:
                 continue

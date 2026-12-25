@@ -37,8 +37,8 @@ def room_status(db: Session, room: Room) -> str:
         return "en_cours"
     if room.type == "permanent":
         return "permanent"
-    if room.type == "immediat" and room.meetings:
-        return "termine"
+    if room.type == "immediat":
+        return "termine" if room.meetings else "immediat"
     if room.debut and room.meetings and all(m.fin for m in room.meetings):
         return "termine"
     return "programme"

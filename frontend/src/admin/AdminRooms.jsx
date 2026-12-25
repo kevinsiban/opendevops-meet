@@ -25,7 +25,7 @@ export default function AdminRooms() {
               <tr key={r.id}>
                 <td><b>{r.nom}</b><span className="sub">{r.description}</span></td>
                 <td><StatusBadge statut={r.statut} /></td>
-                <td>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.short(r.debut) : 'Toujours ouvert'}</td>
+                <td>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.short(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert'}</td>
                 <td>{r.organisateur.nom}</td>
                 <td>{r.nb_invites}</td>
                 <td><div style={{ display: 'flex', gap: 6 }}>

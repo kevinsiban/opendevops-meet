@@ -69,7 +69,7 @@ export default function Rooms() {
           <article key={r.id} className="room-card">
             <div className="top">
               <StatusBadge statut={r.statut} />
-              <span>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.date(r.debut) : 'Toujours ouvert'}</span>
+              <span>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.date(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert'}</span>
             </div>
             <h3>{r.nom}</h3>
             <p>{r.description || (r.peut_gerer ? '' : `Organisé par ${r.organisateur.nom}`)}</p>

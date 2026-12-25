@@ -39,6 +39,7 @@ export default function RoomForm({ adminBack = false }) {
   const [annuaire, setAnnuaire] = useState([]);
   const [ajout, setAjout] = useState('');
   const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   const back = adminBack ? '/admin/salons' : '/';
 
@@ -92,6 +93,15 @@ export default function RoomForm({ adminBack = false }) {
     try { await api.del(`/api/rooms/${id}`); nav(back); } catch (ex) { setErr(ex.message); }
   };
 
+  const resend = async () => {
+    setErr(''); setOk('');
+    try {
+      const r = await api.post(`/api/rooms/${id}/notify`);
+      setOk(r.envoyees === r.total ? `Invitation renvoyée aux ${r.total} invités.` : `Invitation renvoyée à ${r.envoyees} invités sur ${r.total} : voir le journal de l’API pour les autres.`);
+      setSaved(await api.get(`/api/rooms/${id}`));
+    } catch (ex) { setErr(ex.message); }
+  };
+
   const nameOf = (i) => i.nom || annuaire.find((u) => u.email === i.email)?.nom || i.email;
   const isMember = (i) => annuaire.some((u) => u.email === i.email);
 
@@ -102,6 +112,7 @@ export default function RoomForm({ adminBack = false }) {
         <h1 style={{ marginTop: 6 }}>{editing ? 'Modifier le salon' : 'Créer un salon'}</h1>
       </div>
       {err && <div className="error" role="alert">{err}</div>}
+      {ok && <div className="notice" role="status">{ok}</div>}
       <form onSubmit={submit} className="row">
         <div className="wide" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <section className="card">
@@ -185,9 +196,19 @@ export default function RoomForm({ adminBack = false }) {
           <section className="card" style={{ background: '#141518', color: '#F1EFEA', border: 0 }}>
             <h2>Notification par e-mail</h2>
             {saved?.lien && <div style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 13, background: '#24262B', borderRadius: 8, padding: 12, color: '#FFB27A', wordBreak: 'break-all' }}>{saved.lien}</div>}
+            {editing && saved?.invites?.length > 0 && (
+              <p className="small" style={{ margin: 0, color: saved.invites.every((i) => i.notifie) ? '#9BD27A' : '#FFB27A' }}>
+                {saved.invites.filter((i) => i.notifie).length} invité(s) sur {saved.invites.length} prévenu(s) par e-mail
+              </p>
+            )}
             <p className="small" style={{ margin: 0, lineHeight: 1.5, color: '#A3A098' }}>
               Chaque invité reçoit l’objet, la date, l’heure, le lien et le code d’accès, avec un fichier d’agenda. Un nouvel e-mail part si la date change ou si la réunion est annulée, et un rappel avant le début.
             </p>
+            {editing && saved?.invites?.length > 0 && (
+              <button type="button" className="btn small" style={{ alignSelf: 'flex-start', background: '#24262B', borderColor: '#3A3C42', color: '#F1EFEA' }} onClick={resend}>
+                Renvoyer les invitations
+              </button>
+            )}
           </section>
 
           <div style={{ display: 'flex', gap: 12 }}>

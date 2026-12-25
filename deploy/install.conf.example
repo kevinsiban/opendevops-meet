@@ -9,7 +9,8 @@ DOMAINE=meet.opendevops-groupe.net
 PORT=443
 
 # Adresse IP publique du serveur, annoncée aux navigateurs pour le flux média.
-# Laissez vide pour que LiveKit la détecte lui-même.
+# Laissez vide pour la détecter automatiquement (mode Docker : ifconfig.me ;
+# mode natif : LiveKit la détermine lui-même).
 IP_PUBLIQUE=
 
 # Ports du flux média (à ouvrir sur le pare-feu, en TCP et en UDP)

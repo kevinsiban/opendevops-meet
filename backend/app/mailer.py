@@ -26,12 +26,18 @@ JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"
 
 
 def local(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(get_settings().timezone))
+    utc = dt.replace(tzinfo=timezone.utc)
+    try:
+        return utc.astimezone(ZoneInfo(get_settings().timezone))
+    except Exception:  # fuseau inconnu ou base des fuseaux absente : on garde l'heure UTC
+        log.warning("Fuseau horaire %r indisponible : heures affichées en UTC", get_settings().timezone)
+        return utc
 
 
 def fr_date(dt: datetime) -> str:
     d = local(dt)
-    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} {d.year} à {d:%H:%M}"
+    suffixe = " (UTC)" if d.utcoffset() is not None and d.tzinfo is timezone.utc else ""
+    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} {d.year} à {d:%H:%M}{suffixe}"
 
 
 def _ics(room: Room, method: str, sequence: int) -> str:
@@ -87,6 +93,7 @@ def _send(to: str, subject: str, text: str, ics: tuple[str, str] | None = None) 
         if s.smtp.username:
             server.login(s.smtp.username, s.smtp.password)
         server.send_message(msg)
+    log.info("E-mail envoyé : %s -> %s", subject, to)
 
 
 def send_safe(*args, **kwargs) -> bool:
@@ -111,6 +118,14 @@ def _details(room: Room) -> str:
 
 
 def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
+    try:
+        return _invitation(room, to, nom, kind)
+    except Exception:  # aucune erreur de mise en forme ne doit passer sous silence
+        log.exception("Échec de préparation de l'e-mail « %s » pour %s", kind, to)
+        return False
+
+
+def _invitation(room: Room, to: str, nom: str, kind: str) -> bool:
     titres = {"invitation": "Invitation", "modification": "Réunion modifiée",
               "annulation": "Réunion annulée", "rappel": "Rappel"}
     intro = {
