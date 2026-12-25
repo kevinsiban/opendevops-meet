@@ -1,0 +1,37 @@
+# Configuration d'OpenDevOps Meet.
+# Ce fichier ne contient aucun secret : les mots de passe et les clés sont dans
+# le fichier .env (voir .env.example), jamais ici.
+
+# Adresse publique de l'application : liens d'invitation, e-mails, connexion vidéo.
+# La caméra et le micro exigent une adresse en https (sauf http://localhost).
+public_url: https://meet.opendevops-groupe.net
+
+# Fuseau horaire utilisé dans les e-mails et les fichiers d'agenda.
+timezone: Africa/Abidjan
+
+# Compte de messagerie utilisé pour les invitations et les rappels.
+# Le mot de passe est lu dans la variable SMTP_PASSWORD du fichier .env.
+smtp:
+  enabled: true
+  host: smtp.opendevops-groupe.net
+  port: 587
+  # starttls (port 587), ssl (port 465) ou none
+  security: starttls
+  username: meet@opendevops-groupe.net
+  from_address: meet@opendevops-groupe.net
+  from_name: OpenDevOps Meet
+
+# Valeurs par défaut, modifiables ensuite par un administrateur dans
+# Administration > Paramètres.
+defaults:
+  max_participants_par_salon: 50
+  salons_simultanes: 10
+  duree_max_heures: 4
+  salle_attente_obligatoire: true
+  rappel_minutes: 15
+
+# Enregistrements des réunions (service « egress »).
+# Un enregistrement reste téléchargeable pendant cette durée, puis il est supprimé
+# du serveur. 7 jours au maximum : une valeur plus grande est ramenée à 7.
+enregistrements:
+  conservation_jours: 7

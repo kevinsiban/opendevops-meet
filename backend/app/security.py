@@ -1,0 +1,97 @@
+"""Mots de passe, session (cookie signé) et contrôle des rôles."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+
+import jwt
+from fastapi import Cookie, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .db import Room, User, get_db
+
+COOKIE = "meet_session"
+SESSION_HOURS = 12
+_N, _R, _P = 2**14, 8, 1
+
+
+def hash_password(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(pw.encode(), salt=salt, n=_N, r=_R, p=_P, dklen=32)
+    return "scrypt$%s$%s" % (base64.b64encode(salt).decode(), base64.b64encode(dk).decode())
+
+
+def verify_password(pw: str, stored: str | None) -> bool:
+    if not stored or not stored.startswith("scrypt$"):
+        return False
+    _, salt_b64, dk_b64 = stored.split("$")
+    dk = hashlib.scrypt(pw.encode(), salt=base64.b64decode(salt_b64), n=_N, r=_R, p=_P, dklen=32)
+    return hmac.compare_digest(dk, base64.b64decode(dk_b64))
+
+
+def check_password_rules(pw: str) -> None:
+    if len(pw) < 10:
+        raise HTTPException(400, "Le mot de passe doit contenir au moins 10 caractères.")
+
+
+def make_session(user: User) -> str:
+    s = get_settings()
+    now = datetime.now(timezone.utc)
+    return jwt.encode({"sub": str(user.id), "iat": now, "exp": now + timedelta(hours=SESSION_HOURS)},
+                      s.secret_key, algorithm="HS256")
+
+
+def current_user_optional(meet_session: str | None = Cookie(default=None),
+                          db: Session = Depends(get_db)) -> User | None:
+    if not meet_session:
+        return None
+    try:
+        data = jwt.decode(meet_session, get_settings().secret_key, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+    user = db.get(User, int(data["sub"]))
+    if not user or not user.actif:
+        return None
+    return user
+
+
+def current_user(user: User | None = Depends(current_user_optional)) -> User:
+    if not user:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Connexion requise.")
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Réservé aux administrateurs.")
+    return user
+
+
+def require_organizer(user: User = Depends(current_user)) -> User:
+    if user.role not in ("organisateur", "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Seuls les organisateurs et les administrateurs créent des salons.")
+    return user
+
+
+def can_manage(user: User, room: Room) -> bool:
+    """Démarrer, modifier, modérer : l'organisateur du salon ou un administrateur."""
+    return user.role == "admin" or (user.role == "organisateur" and room.owner_id == user.id)
+
+
+def is_invited(user: User, room: Room) -> bool:
+    return any(i.user_id == user.id or i.email.lower() == user.email.lower() for i in room.invites)
+
+
+def can_see(user: User, room: Room) -> bool:
+    """Un organisateur ne voit que ses salons ; un membre, ceux où il est invité."""
+    if user.role == "admin":
+        return True
+    if user.role == "organisateur":
+        return room.owner_id == user.id
+    return is_invited(user, room)

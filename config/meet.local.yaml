@@ -1,0 +1,28 @@
+# Configuration pour un essai sur votre poste (docker compose avec .env.local).
+# Les e-mails ne partent pas : ils sont enregistrés dans data/mails/ (fichiers .eml
+# à ouvrir avec Outlook ou Thunderbird).
+
+public_url: http://localhost:8080
+timezone: Africa/Abidjan
+
+smtp:
+  enabled: false
+  host: smtp.opendevops-groupe.net
+  port: 587
+  security: starttls
+  username: meet@opendevops-groupe.net
+  from_address: meet@opendevops-groupe.net
+  from_name: OpenDevOps Meet
+
+defaults:
+  max_participants_par_salon: 50
+  salons_simultanes: 10
+  duree_max_heures: 4
+  salle_attente_obligatoire: true
+  rappel_minutes: 15
+
+# Enregistrements des réunions (service « egress »).
+# Un enregistrement reste téléchargeable pendant cette durée, puis il est supprimé
+# du serveur. 7 jours au maximum : une valeur plus grande est ramenée à 7.
+enregistrements:
+  conservation_jours: 7
