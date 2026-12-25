@@ -3,6 +3,8 @@
 # le fichier .env (voir .env.example), jamais ici.
 
 # Adresse publique de l'application : liens d'invitation, e-mails, connexion vidéo.
+# Elle peut contenir un port, par exemple https://meet.opendevops-groupe.net:8443.
+# La variable MEET_PUBLIC_URL du fichier .env, si elle est renseignée, l'emporte.
 # La caméra et le micro exigent une adresse en https (sauf http://localhost).
 public_url: https://meet.opendevops-groupe.net
 

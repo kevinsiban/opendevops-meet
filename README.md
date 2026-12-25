@@ -24,6 +24,22 @@ Ces règles sont appliquées par l'API, et pas seulement masquées dans l'interf
 
 ## Configuration
 
+### Adresse et port
+
+L'application peut être servie sur n'importe quel port. Trois valeurs du fichier `.env` désignent le même port :
+
+| Variable | Local | Production, port 8443 | Production, port 443 |
+| --- | --- | --- | --- |
+| `MEET_PORT` | `8080` | `8443` | `443` |
+| `MEET_SITE` | `:8080` | `meet.opendevops-groupe.net:8443` | `meet.opendevops-groupe.net` |
+| `MEET_PUBLIC_URL` | `http://localhost:8080` | `https://meet.opendevops-groupe.net:8443` | `https://meet.opendevops-groupe.net` |
+
+`MEET_PUBLIC_URL` sert aux liens d'invitation, aux e-mails et à la connexion vidéo. S'il est vide, l'API prend `public_url` dans `config/meet.yaml`. Les ports du flux média se changent avec `LIVEKIT_TCP_PORT` et `LIVEKIT_UDP_PORT`.
+
+En production, Caddy obtient le certificat HTTPS auprès de Let's Encrypt par le port 80 : laissez `ACME_HTTP_PORT=80` et le port 80 ouvert depuis Internet, même si l'application est servie sur un autre port. Sans port 80 joignable, il faut un certificat fourni par vos soins ou un défi DNS, à ajouter dans `frontend/Caddyfile`.
+
+### Fichiers
+
 - `config/meet.yaml` (production) et `config/meet.local.yaml` (essai sur le poste) contiennent l'adresse publique (`public_url`, par défaut `https://meet.opendevops-groupe.net`), le compte de messagerie (`smtp`), les limites par défaut et la durée de conservation des enregistrements. **Aucun secret dans ces fichiers.**
 - `.env` contient les secrets : clé de session, clé et secret LiveKit, mot de passe SMTP. Ce fichier est créé par `scripts/generer-secrets`, et il ne doit être ni partagé ni versionné (il est dans `.gitignore`).
 - Les limites (participants par salon, réunions simultanées, durée maximale, salle d'attente obligatoire, rappel) se modifient ensuite dans **Administration > Paramètres**.
@@ -75,11 +91,11 @@ docker compose up -d --build         # redémarrer après une modification
 ## Déploiement sur un serveur (production)
 
 1. Faites pointer `meet.opendevops-groupe.net` vers l'adresse IP publique du serveur.
-2. Ouvrez sur le pare-feu : TCP 80 et 443 (web), TCP 7881 et UDP 7882 (média).
-3. Copiez le dossier, puis lancez `sh scripts/generer-secrets.sh`. Dans `.env`, passez à la partie « Production » : `MEET_CONFIG_FILE=meet.yaml`, `MEET_SITE=meet.opendevops-groupe.net`, `HTTP_PORT=80`, `HTTPS_PORT=443`, `LIVEKIT_NODE_IP=<IP publique>`. Renseignez aussi `SMTP_PASSWORD`.
+2. Ouvrez sur le pare-feu : TCP 80 (certificat), le port choisi pour l'application (`MEET_PORT`, par exemple 8443 ou 443), TCP 7881 et UDP 7882 (média).
+3. Copiez le dossier, puis lancez `sh scripts/generer-secrets.sh`. Dans `.env`, passez à la partie « Production » : `MEET_CONFIG_FILE=meet.yaml`, `MEET_PORT`, `MEET_SITE` et `MEET_PUBLIC_URL` avec le même port (tableau plus haut), `ACME_HTTP_PORT=80`, `LIVEKIT_NODE_IP=<IP publique>`. Renseignez aussi `SMTP_PASSWORD`.
 4. Vérifiez la section `smtp` de `config/meet.yaml`.
 5. Donnez le dossier des données au service : `mkdir -p data && sudo chown 10001 data`.
-6. Lancez `docker compose up -d --build`, puis créez l'administrateur comme ci-dessus. Caddy obtient le certificat HTTPS tout seul et redirige `http://` vers `https://`.
+6. Lancez `docker compose up -d --build`, puis créez l'administrateur comme ci-dessus. Caddy obtient le certificat HTTPS tout seul et redirige `http://` vers l'adresse en `https://`. L'application répond ensuite à l'adresse de `MEET_PUBLIC_URL`, par exemple `https://meet.opendevops-groupe.net:8443`.
 7. Dans **Administration > Paramètres**, cliquez **Envoyer un e-mail de test**.
 
 Pour fixer les versions LiveKit en production, renseignez `LIVEKIT_VERSION` et `EGRESS_VERSION` dans `.env` (par défaut : `latest`).

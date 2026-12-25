@@ -12,8 +12,8 @@ services:
         port: 7880
         log_level: info
         rtc:
-          tcp_port: 7881
-          udp_port: 7882
+          tcp_port: ${LIVEKIT_TCP_PORT:-7881}
+          udp_port: ${LIVEKIT_UDP_PORT:-7882}
           use_external_ip: false
         keys:
           ${LIVEKIT_API_KEY:?lancez scripts/generer-secrets}: ${LIVEKIT_API_SECRET:?lancez scripts/generer-secrets}
@@ -28,8 +28,8 @@ services:
           address: redis:6379
     depends_on: [redis]
     ports:
-      - "7881:7881/tcp"
-      - "7882:7882/udp"
+      - "${LIVEKIT_TCP_PORT:-7881}:${LIVEKIT_TCP_PORT:-7881}/tcp"
+      - "${LIVEKIT_UDP_PORT:-7882}:${LIVEKIT_UDP_PORT:-7882}/udp"
 
   # File de messages entre LiveKit et le service d'enregistrement
   redis:
@@ -83,8 +83,9 @@ services:
       LIVEKIT_URL: http://livekit:7880
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      LIVEKIT_UDP_PORT: "7882"
-      LIVEKIT_TCP_PORT: "7881"
+      MEET_PUBLIC_URL: ${MEET_PUBLIC_URL:-}
+      LIVEKIT_UDP_PORT: ${LIVEKIT_UDP_PORT:-7882}
+      LIVEKIT_TCP_PORT: ${LIVEKIT_TCP_PORT:-7881}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
       - ./config:/app/config:ro
@@ -96,10 +97,13 @@ services:
     restart: unless-stopped
     depends_on: [api, livekit]
     environment:
-      MEET_SITE: ${MEET_SITE:-:80}
+      # Adresse servie par Caddy : « :8080 » en local, « meet.opendevops-groupe.net:8443 » en production
+      MEET_SITE: ${MEET_SITE:-:8080}
     ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+      # Caddy écoute sur le même port à l'intérieur et à l'extérieur du conteneur
+      - "${MEET_PORT:-8080}:${MEET_PORT:-8080}"
+      # Port 80 : obtention du certificat HTTPS (défi HTTP de Let's Encrypt) et redirection vers https
+      - "${ACME_HTTP_PORT:-18080}:80"
     volumes:
       - caddy_data:/data
       - caddy_config:/config

@@ -100,7 +100,7 @@ def load_settings() -> Settings:
     # un enregistrement ne peut pas rester plus de 7 jours sur le serveur
     s.recordings.conservation_jours = max(1, min(int(s.recordings.conservation_jours), MAX_RETENTION_DAYS))
     env = os.environ
-    s.public_url = env.get("MEET_PUBLIC_URL", s.public_url).rstrip("/")
+    s.public_url = (env.get("MEET_PUBLIC_URL") or s.public_url).rstrip("/")
     s.smtp.password = env.get("SMTP_PASSWORD", "")
     s.secret_key = env.get("MEET_SECRET_KEY", "")
     s.livekit_url = env.get("LIVEKIT_URL", s.livekit_url)

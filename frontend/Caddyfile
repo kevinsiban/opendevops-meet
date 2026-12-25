@@ -1,5 +1,7 @@
-# MEET_SITE vaut ":80" pour un essai local (http), ou le nom de domaine en production :
-# Caddy obtient alors le certificat HTTPS tout seul et redirige http vers https.
+# MEET_SITE vaut ":8080" pour un essai local (http), ou « domaine:port » en production,
+# par exemple meet.opendevops-groupe.net:8443 (ou le domaine seul pour le port 443).
+# Caddy obtient alors le certificat HTTPS tout seul (le port 80 doit être joignable
+# depuis Internet pour cela) et redirige http vers https.
 {$MEET_SITE} {
 	encode gzip
 

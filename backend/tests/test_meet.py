@@ -368,3 +368,15 @@ def test_conservation_plafonnee_a_7_jours(env, tmp_path, monkeypatch):
     monkeypatch.setenv("MEET_CONFIG", str(cfg))
     from app.config import load_settings
     assert load_settings().recordings.conservation_jours == 7
+
+
+def test_adresse_publique_avec_port(env, monkeypatch):
+    from app.config import load_settings
+    monkeypatch.setenv("MEET_PUBLIC_URL", "https://meet.opendevops-groupe.net:8443/")
+    s = load_settings()
+    assert s.public_url == "https://meet.opendevops-groupe.net:8443"
+    assert s.ws_url == "wss://meet.opendevops-groupe.net:8443"
+    assert s.link("/i/abc") == "https://meet.opendevops-groupe.net:8443/i/abc"
+    assert s.secure_cookies is True
+    monkeypatch.setenv("MEET_PUBLIC_URL", "")  # vide : on garde la valeur du fichier de configuration
+    assert load_settings().public_url == "http://localhost:8080"
