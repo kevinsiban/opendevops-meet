@@ -548,3 +548,15 @@ def test_reunions_orphelines_fermees_apres_redemarrage(app_ctx):
     db.close()
     assert asyncio.run(close_orphan_meetings()) == 1        # le faux LiveKit ne connaît aucun salon actif
     assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] != "en_cours"
+
+
+def test_autoriser_le_partage_d_ecran_a_un_participant(app_ctx):
+    orga, membre = app_ctx["client"]("orga"), app_ctx["client"]("membre")
+    room = new_room(orga, partage_ecran_tous=False)
+    orga.post(f"/api/rooms/{room['id']}/start")
+    g = grants(membre.post(f"/api/rooms/{room['id']}/join").json()["token"])
+    assert "screen_share" not in g["canPublishSources"]
+    assert orga.post(f"/api/rooms/{room['id']}/participants/u4/autoriser-ecran").status_code == 200
+    assert orga.post(f"/api/rooms/{room['id']}/participants/u4/retirer-ecran").status_code == 200
+    assert app_ctx["fake"].muted == ["ecran:u4:True", "ecran:u4:False"]
+    assert membre.post(f"/api/rooms/{room['id']}/participants/u4/autoriser-ecran").status_code == 404

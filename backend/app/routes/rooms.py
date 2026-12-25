@@ -303,7 +303,7 @@ async def participants(room_id: int, user: User = Depends(current_user), db: Ses
 
 
 @router.post("/rooms/{room_id}/participants/{identity}/{action}")
-async def moderate(room_id: int, identity: str, action: Literal["exclure", "couper-micro", "baisser-main"],
+async def moderate(room_id: int, identity: str, action: Literal["exclure", "couper-micro", "baisser-main", "autoriser-ecran", "retirer-ecran"],
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     lk = get_livekit()
@@ -311,6 +311,9 @@ async def moderate(room_id: int, identity: str, action: Literal["exclure", "coup
         await lk.remove_participant(room, identity)
         log_event(db, "reunion", f"{user.nom} a exclu un participant de « {room.nom} »")
         db.commit()
+        return {"ok": True}
+    if action in ("autoriser-ecran", "retirer-ecran"):
+        await lk.set_screen_share(room, identity, action == "autoriser-ecran")
         return {"ok": True}
     if action == "baisser-main":
         await lk.lower_hand(room, identity)

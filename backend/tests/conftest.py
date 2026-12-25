@@ -40,6 +40,9 @@ class FakeLiveKit:
         self.muted.append(identity)
         return True
 
+    async def set_screen_share(self, room, identity, allow):
+        self.muted.append(f"ecran:{identity}:{allow}")
+
     async def lower_hand(self, room, identity):
         self.muted.append(f"main:{identity}")
 

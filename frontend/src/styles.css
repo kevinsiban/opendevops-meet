@@ -257,3 +257,4 @@ table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
 .icon-action:hover:not(:disabled) { border-color: var(--orange); color: #fff; }
 .icon-action.danger:hover:not(:disabled) { border-color: var(--rouge); background: #3A1E1E; color: #FF8A80; }
 .icon-action:disabled { opacity: .4; }
+.icon-action.active { background: rgba(102,153,51,.22); border-color: #669933; color: #B7E08F; }

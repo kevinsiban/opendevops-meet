@@ -90,6 +90,16 @@ class LiveKit:
             await lk.room.update_participant(api.UpdateParticipantRequest(
                 room=room.lk_room, identity=identity, attributes={"main": ""}))
 
+    async def set_screen_share(self, room: Room, identity: str, allow: bool) -> None:
+        """Autorise ou retire le partage d'écran d'un participant, sans toucher au reste de ses droits."""
+        T = api.TrackSource
+        sources = [T.CAMERA, T.MICROPHONE] + ([T.SCREEN_SHARE, T.SCREEN_SHARE_AUDIO] if allow else [])
+        async with self._api() as lk:
+            await lk.room.update_participant(api.UpdateParticipantRequest(
+                room=room.lk_room, identity=identity,
+                permission=api.ParticipantPermission(can_subscribe=True, can_publish=True, can_publish_data=True,
+                                                     can_update_metadata=True, can_publish_sources=sources)))
+
     def verify_token(self, token: str):
         s = get_settings()
         return api.TokenVerifier(s.livekit_api_key, s.livekit_api_secret).verify(token)

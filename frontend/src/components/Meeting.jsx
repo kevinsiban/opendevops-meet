@@ -27,12 +27,13 @@ export function DevicePreview({ name, joinLabel, onJoin, micOff, disabled }) {
 
 const ICON = {
   micro: <><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" /><path d="M19 11a7 7 0 0 1-14 0M12 18v3" /><path d="M3 3l18 18" /></>,
+  ecran: <><rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
   exclure: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M17 8l5 5M22 8l-5 5" /></>,
 };
 
-function IconAction({ label, onClick, disabled, children, danger }) {
+function IconAction({ label, onClick, disabled, children, danger, active }) {
   return (
-    <button className={`icon-action ${danger ? 'danger' : ''}`} onClick={onClick} disabled={disabled} aria-label={label} title={label}>
+    <button className={`icon-action ${danger ? 'danger' : ''} ${active ? 'active' : ''}`} onClick={onClick} disabled={disabled} aria-label={label} title={label} aria-pressed={active === undefined ? undefined : active}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
     </button>
   );
@@ -42,6 +43,9 @@ function ParticipantRow({ p, act }) {
   const { attributes } = useParticipantAttributes({ participant: p });
   const raised = Boolean(attributes?.main);
   const nom = p.name || p.identity;
+  // 3 = partage d'écran dans la liste des sources autorisées par LiveKit
+  const sources = p.permissions?.canPublishSources || [];
+  const canShare = sources.length === 0 || sources.includes(3); // liste vide : toutes les sources permises
   return (
     <div className={`item ${raised ? 'raised' : ''}`}>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -54,6 +58,10 @@ function ParticipantRow({ p, act }) {
           <button className="icon-action" onClick={() => act(p.identity, 'baisser-main', nom)} aria-label={`Baisser la main de ${nom}`} title="Baisser la main">
             <HandIcon size={16} />
           </button>
+        )}
+        {!p.isLocal && (
+          <IconAction active={canShare} label={canShare ? `Retirer le partage d’écran à ${nom}` : `Autoriser ${nom} à partager son écran`}
+            onClick={() => act(p.identity, canShare ? 'retirer-ecran' : 'autoriser-ecran', nom)}>{ICON.ecran}</IconAction>
         )}
         {!p.isLocal && <IconAction label={p.isMicrophoneEnabled ? `Couper le micro de ${nom}` : 'Micro déjà coupé'} disabled={!p.isMicrophoneEnabled} onClick={() => act(p.identity, 'couper-micro', nom)}>{ICON.micro}</IconAction>}
         {!p.isLocal && <IconAction danger label={`Exclure ${nom}`} onClick={() => act(p.identity, 'exclure', nom)}>{ICON.exclure}</IconAction>}
@@ -88,12 +96,14 @@ export function ManagerPanel({ roomId }) {
     const DIALOGUES = {
       exclure: { titre: `Exclure ${nom} ?`, message: 'Cette personne quitte immédiatement la réunion. Elle pourra demander à revenir par le lien d’invitation.', confirmer: 'Exclure', danger: true },
       'couper-micro': { titre: `Couper le micro de ${nom} ?`, message: 'Son micro est coupé pour tous. Elle pourra le réactiver elle-même si elle doit reprendre la parole.', confirmer: 'Couper le micro' },
+      'autoriser-ecran': { titre: `Autoriser ${nom} à partager son écran ?`, message: 'Le bouton de partage d’écran apparaît aussitôt dans sa barre d’outils. Vous pourrez retirer cette autorisation à tout moment.', confirmer: 'Autoriser le partage' },
+      'retirer-ecran': { titre: `Retirer le partage d’écran à ${nom} ?`, message: 'S’il partage son écran en ce moment, le partage s’arrête immédiatement.', confirmer: 'Retirer le partage', danger: true },
       'baisser-main': { titre: `Baisser la main de ${nom} ?`, message: 'L’icône de main levée disparaît de sa vignette et de la liste des participants.', confirmer: 'Baisser la main' },
     };
     if (!(await confirm(DIALOGUES[action]))) return;
     try {
       await api.post(`/api/rooms/${roomId}/participants/${encodeURIComponent(identity)}/${action}`);
-      setMsg({ exclure: 'Participant exclu.', 'couper-micro': 'Micro coupé.', 'baisser-main': 'Main baissée.' }[action]);
+      setMsg({ exclure: 'Participant exclu.', 'couper-micro': 'Micro coupé.', 'baisser-main': 'Main baissée.', 'autoriser-ecran': 'Partage d’écran autorisé.', 'retirer-ecran': 'Partage d’écran retiré.' }[action]);
     } catch (e) { setMsg(e.message); }
     setTimeout(() => setMsg(''), 2500);
   };

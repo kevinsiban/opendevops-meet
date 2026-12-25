@@ -8,7 +8,7 @@ import {
   useDataChannel, useLayoutContext, useLocalParticipant, useParticipantAttributes, usePinnedTracks, useRoomContext,
   useTrackRefContext, useTracks,
 } from '@livekit/components-react';
-import { RoomEvent, Track } from 'livekit-client';
+import { ParticipantEvent, RoomEvent, Track } from 'livekit-client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useConfirm } from './Dialog.jsx';
 import { taille } from './Recording.jsx';
@@ -405,6 +405,21 @@ function Chat() {
   );
 }
 
+// Si l'organisateur retire le partage d'écran, le partage en cours s'arrête aussitôt
+function ScreenShareGuard() {
+  const { localParticipant } = useLocalParticipant();
+  useEffect(() => {
+    const check = () => {
+      const sources = localParticipant.permissions?.canPublishSources || [];
+      const allowed = sources.length === 0 || sources.includes(3);
+      if (!allowed && localParticipant.isScreenShareEnabled) localParticipant.setScreenShareEnabled(false).catch(() => {});
+    };
+    localParticipant.on(ParticipantEvent.ParticipantPermissionsChanged, check);
+    return () => { localParticipant.off(ParticipantEvent.ParticipantPermissionsChanged, check); };
+  }, [localParticipant]);
+  return null;
+}
+
 // --- Mise en page ------------------------------------------------------------------
 
 export function Conference() {
@@ -455,6 +470,7 @@ export function Conference() {
       </LayoutContextProvider>
       <RoomAudioRenderer />
       <ConnectionStateToast />
+      <ScreenShareGuard />
     </div>
   );
 }
