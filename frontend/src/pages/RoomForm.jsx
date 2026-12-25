@@ -69,6 +69,11 @@ export default function RoomForm({ adminBack = false }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    const n = room.invites.length;
+    const ok = await confirm(editing
+      ? { titre: 'Enregistrer les modifications ?', message: n ? 'Si la date, l’heure ou la durée change, les invités recevront un e-mail de mise à jour. Les nouveaux invités recevront leur invitation.' : 'Les modifications seront appliquées au salon.', confirmer: 'Enregistrer' }
+      : { titre: `Créer le salon « ${room.nom || 'sans nom'} » ?`, message: n ? `${n} invité${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} une invitation par e-mail avec le lien et le code d’accès.` : 'Aucun invité pour l’instant : vous pourrez en ajouter plus tard.', confirmer: n ? 'Créer et notifier' : 'Créer le salon' });
+    if (!ok) return;
     setErr(''); setBusy(true);
     const body = {
       nom: room.nom, description: room.description, duree_min: Number(room.duree_min),
@@ -94,6 +99,8 @@ export default function RoomForm({ adminBack = false }) {
   };
 
   const resend = async () => {
+    const n = saved?.invites?.length || 0;
+    if (!(await confirm({ titre: 'Renvoyer les invitations ?', message: `Les ${n} invité${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} de nouveau l’e-mail d’invitation, avec le lien et le code d’accès.`, confirmer: 'Renvoyer' }))) return;
     setErr(''); setOk('');
     try {
       const r = await api.post(`/api/rooms/${id}/notify`);

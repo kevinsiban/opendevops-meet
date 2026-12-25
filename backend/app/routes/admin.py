@@ -105,7 +105,7 @@ def user_row(u: User) -> dict:
 def _send_activation(u: User, tasks: BackgroundTasks) -> None:
     u.activation_token = new_token()
     u.activation_expire = utcnow() + timedelta(hours=72)
-    tasks.add_task(mailer.activation, u.email, u.nom, u.activation_token)
+    tasks.add_task(mailer.activation, u.email, u.nom, u.activation_token, u.identifiant, u.role)
 
 
 @router.get("/users")

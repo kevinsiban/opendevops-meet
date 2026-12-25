@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .config import get_settings
+from . import email_templates as T
 from .db import Room, new_token
 
 log = logging.getLogger("meet.mail")
@@ -63,7 +64,10 @@ def _ics(room: Room, method: str, sequence: int) -> str:
     return "\r\n".join(lines) + "\r\n"
 
 
-def _send(to: str, subject: str, text: str, ics: tuple[str, str] | None = None) -> None:
+LOGO = Path(__file__).resolve().parent / "assets" / "logo-email.png"
+
+
+def _send(to: str, subject: str, text: str, ics: tuple[str, str] | None = None, html: str | None = None) -> None:
     s = get_settings()
     msg = EmailMessage()
     msg["From"] = formataddr((s.smtp.from_name, s.smtp.from_address))
@@ -71,6 +75,11 @@ def _send(to: str, subject: str, text: str, ics: tuple[str, str] | None = None) 
     msg["Subject"] = subject
     msg["Message-ID"] = make_msgid(domain=s.smtp.from_address.split("@")[-1] or None)
     msg.set_content(text)
+    if html:
+        msg.add_alternative(html, subtype="html")
+        if LOGO.is_file():  # logo intégré à l'e-mail (cid:logo) : affiché sans charger d'image externe
+            msg.get_payload()[-1].add_related(LOGO.read_bytes(), maintype="image", subtype="png",
+                                              cid="<logo>", filename="opendevops.png")
     if ics:
         content, method = ics
         msg.add_attachment(content.encode(), maintype="text", subtype="calendar",
@@ -105,50 +114,134 @@ def send_safe(*args, **kwargs) -> bool:
         return False
 
 
-def _details(room: Room) -> str:
+def send_email(to: str, m: T.Email, ics: tuple[str, str] | None = None) -> bool:
+    return send_safe(to, m.sujet, T.text(m), ics, html=T.html(m))
+
+
+# --- Dates ------------------------------------------------------------------------
+
+def _zone_label(d: datetime) -> str:
+    if d.tzinfo is timezone.utc:
+        return "UTC"
+    ville = get_settings().timezone.split("/")[-1].replace("_", " ")
+    return f"heure d’{ville}" if ville[:1].lower() in "aeiouyh" else f"heure de {ville}"
+
+
+def jour_fr(dt: datetime) -> str:
+    d = local(dt)
+    return f"{JOURS[d.weekday()].capitalize()} {d.day} {MOIS[d.month - 1]} {d.year}"
+
+
+def heures_fr(room: Room) -> str:
+    d, f = local(room.debut), local(room.debut + timedelta(minutes=room.duree_min))
+    return f"{d:%H:%M} – {f:%H:%M} ({_zone_label(d)})"
+
+
+def court_fr(dt: datetime) -> str:
+    d = local(dt)
+    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} à {d:%H:%M}"
+
+
+# --- Réunions ----------------------------------------------------------------------
+
+def _quand(room: Room) -> list[tuple[str, str]]:
+    if room.debut:
+        return [("Date", jour_fr(room.debut)), ("Heure", heures_fr(room))]
+    if room.type == "immediat":
+        return [("Type", "Réunion immédiate")]
+    return [("Type", "Salon permanent")]
+
+
+def build_room_email(room: Room, nom: str, kind: str, rappel_minutes: int | None = None) -> T.Email:
     s = get_settings()
-    quand = fr_date(room.debut) + f" (durée prévue : {room.duree_min} min)" if room.debut else "Salon permanent"
-    return (f"Réunion : {room.nom}\n"
-            f"Organisée par : {room.owner.nom}\n"
-            f"Quand : {quand}\n\n"
-            f"{room.description or ''}\n\n"
-            f"Pour rejoindre : {s.link('/i/' + room.invite_token)}\n"
-            f"Code d'accès : {room.code_acces}\n\n"
-            "Vous entrerez dès que l'organisateur aura démarré la réunion.\n")
+    lien = s.link("/i/" + room.invite_token)
+    orga = room.owner.nom
+    desc = [("Ordre du jour", room.description)] if room.description else []
+    rejoindre = T.Bouton("Rejoindre la réunion", lien)
+    entree = "Vous entrerez dès que l’organisateur aura démarré la réunion et vous aura admis."
+    agenda = "Le fichier d’agenda joint ajoute la réunion à votre calendrier (Outlook, Google Agenda, Apple Calendrier)."
+    raison = f"Vous recevez cet e-mail parce que {orga} vous a invité(e) à cette réunion."
+    quand_sujet = f", {court_fr(room.debut)}" if room.debut else ""
+
+    if kind == "annulation":
+        prevue = f"{jour_fr(room.debut)} · {heures_fr(room)}" if room.debut else "—"
+        return T.Email(
+            sujet=f"Réunion annulée : {room.nom}{quand_sujet}", sur_titre="Réunion annulée", titre=room.nom,
+            salutation=T.salutation(nom),
+            intro="L’organisateur a annulé cette réunion. Le lien et le code d’accès ne sont plus valables.",
+            lignes=[("Date prévue", prevue), ("Organisateur", orga)], barrer_valeurs=bool(room.debut),
+            notes=["Le fichier joint retire automatiquement la réunion de votre calendrier."] if room.debut else [],
+            raison="Vous recevez cet e-mail parce que vous étiez invité(e) à cette réunion.",
+            accent=T.ROUGE, couleur_sur_titre=T.ROUGE)
+    if kind == "rappel":
+        reste = max(0, round((room.debut - utcnow_naive()).total_seconds() / 60)) if room.debut else 0
+        titre = f"Votre réunion commence dans {reste} minutes" if reste > 1 else "Votre réunion commence maintenant"
+        d = local(room.debut)
+        return T.Email(
+            sujet=f"Rappel : {room.nom} commence dans {reste} minutes" if reste > 1 else f"Rappel : {room.nom} commence maintenant",
+            sur_titre="Rappel", titre=titre, salutation=T.salutation(nom),
+            intro=f"La réunion « {room.nom} » commence bientôt. Préparez votre micro et votre caméra.",
+            lignes=[("Début", f"{jour_fr(room.debut)} à {d:%H:%M} ({_zone_label(d)})"), ("Organisateur", orga)],
+            code=room.code_acces, bouton=T.Bouton("Rejoindre la réunion", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
+            raison="Vous recevez ce rappel parce que vous êtes invité(e) à cette réunion.",
+            accent=T.VERT, couleur_sur_titre="#3F6B1F")
+    modif = kind == "modification"
+    return T.Email(
+        sujet=f"{'Réunion modifiée' if modif else 'Invitation'} : {room.nom}{quand_sujet}",
+        sur_titre="Réunion modifiée" if modif else "Invitation", titre=room.nom, salutation=T.salutation(nom),
+        intro=("Les informations de la réunion ont changé. Voici les nouvelles." if modif
+               else f"{orga} vous invite à une réunion en visioconférence sur OpenDevOps Meet."),
+        lignes=_quand(room) + [("Organisateur", orga)] + desc,
+        code=room.code_acces, bouton=rejoindre, lien_secours=lien,
+        notes=([("Votre calendrier sera mis à jour avec le fichier joint." if modif else agenda)] if room.debut else [])
+        + ([] if room.debut else ["La réunion commence dès que l’organisateur la démarre."]) + [entree],
+        raison=raison)
+
+
+def utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
     try:
-        return _invitation(room, to, nom, kind)
+        m = build_room_email(room, nom, kind)
+        ics = None
+        if room.debut and kind in ("invitation", "modification", "annulation"):
+            method = "CANCEL" if kind == "annulation" else "REQUEST"
+            ics = (_ics(room, method, {"invitation": 0, "modification": 1, "annulation": 2}[kind]), method)
     except Exception:  # aucune erreur de mise en forme ne doit passer sous silence
         log.exception("Échec de préparation de l'e-mail « %s » pour %s", kind, to)
         return False
+    return send_email(to, m, ics)
 
 
-def _invitation(room: Room, to: str, nom: str, kind: str) -> bool:
-    titres = {"invitation": "Invitation", "modification": "Réunion modifiée",
-              "annulation": "Réunion annulée", "rappel": "Rappel"}
-    intro = {
-        "invitation": "Vous êtes invité(e) à une réunion OpenDevOps Meet.",
-        "modification": "Les informations de la réunion ont changé. Voici les nouvelles.",
-        "annulation": "Cette réunion est annulée.",
-        "rappel": "Votre réunion commence bientôt.",
-    }[kind]
-    text = f"Bonjour {nom or ''},\n\n{intro}\n\n{_details(room)}\n— OpenDevOps Meet\n"
-    ics = None
-    if room.debut and kind in ("invitation", "modification", "annulation"):
-        method = "CANCEL" if kind == "annulation" else "REQUEST"
-        ics = (_ics(room, method, {"invitation": 0, "modification": 1, "annulation": 2}[kind]), method)
-    return send_safe(to, f"{titres[kind]} : {room.nom}", text, ics)
+# --- Comptes -----------------------------------------------------------------------
+
+ROLES = {
+    "membre": "Membre : rejoint les réunions auxquelles il est invité",
+    "organisateur": "Organisateur : crée ses salons, démarre ses réunions, invite",
+    "admin": "Administrateur : gère les salons, les comptes et les paramètres",
+}
 
 
-def activation(to: str, nom: str, token: str) -> bool:
+def activation(to: str, nom: str, token: str, identifiant: str = "", role: str = "") -> bool:
     s = get_settings()
-    text = (f"Bonjour {nom},\n\nUn compte OpenDevOps Meet a été créé pour vous.\n"
-            f"Choisissez votre mot de passe ici (lien valable 72 heures) :\n"
-            f"{s.link('/activer/' + token)}\n\n— OpenDevOps Meet\n")
-    return send_safe(to, "Activez votre compte OpenDevOps Meet", text)
+    lignes = [("Identifiant", identifiant)] if identifiant else []
+    if role in ROLES:
+        lignes.append(("Rôle", ROLES[role]))
+    m = T.Email(
+        sujet="Activez votre compte OpenDevOps Meet", sur_titre="Bienvenue",
+        titre="Votre compte OpenDevOps Meet est prêt", salutation=T.salutation(nom),
+        intro="Un administrateur a créé votre compte. Choisissez votre mot de passe pour l’activer.",
+        lignes=lignes, bouton=T.Bouton("Choisir mon mot de passe", s.link("/activer/" + token)),
+        lien_secours=s.link("/activer/" + token),
+        notes=["Ce lien est valable 72 heures. Passé ce délai, demandez-en un nouveau à un administrateur."],
+        raison="Vous recevez cet e-mail parce qu’un compte a été créé à votre adresse. Si vous n’êtes pas concerné(e), ignorez-le.")
+    return send_email(to, m)
 
 
 def test_mail(to: str) -> bool:
-    return send_safe(to, "E-mail de test OpenDevOps Meet", "La configuration de messagerie fonctionne.\n")
+    m = T.Email(sujet="E-mail de test OpenDevOps Meet", sur_titre="Test", titre="La messagerie fonctionne",
+                salutation="Bonjour,", intro="Cet e-mail de test confirme que la configuration d’envoi d’OpenDevOps Meet est correcte.",
+                raison="Vous recevez cet e-mail parce qu’un administrateur a lancé un test depuis les paramètres.")
+    return send_email(to, m)

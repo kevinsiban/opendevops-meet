@@ -426,3 +426,125 @@ def test_statut_d_un_salon_immediat(app_ctx):
     assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] == "en_cours"
     orga.post(f"/api/rooms/{room['id']}/end")
     assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] == "termine"
+
+
+# --- Mise en forme des e-mails -----------------------------------------------------
+
+def _html(msg):
+    return msg.get_body(("html",)).get_content()
+
+
+def test_email_html_avec_logo_integre_et_texte(app_ctx):
+    orga, tmp = app_ctx["client"]("orga"), app_ctx["tmp"]
+    new_room(orga, description="Ordre <b>du jour</b>", invites=[{"email": "client@exemple.ci", "nom": "Sarah Bédié"}])
+    m = mails(tmp)[0]
+    html = _html(m)
+    assert "Comité de pilotage" in html and "Rejoindre la réunion" in html and 'src="cid:logo"' in html
+    assert "Ordre &lt;b&gt;du jour&lt;/b&gt;" in html          # contenu saisi échappé
+    assert "Bonjour Sarah Bédié," in m.get_body(("plain",)).get_content()
+    images = [p for p in m.walk() if p.get_content_type() == "image/png"]
+    assert images and images[0]["Content-ID"] == "<logo>"
+    assert m["Subject"].startswith("Invitation : Comité de pilotage, ")
+    assert any(p.get_content_type() == "text/calendar" for p in m.iter_attachments())
+
+
+def test_email_sans_nom_et_reunion_immediate(app_ctx):
+    orga, tmp = app_ctx["client"]("orga"), app_ctx["tmp"]
+    new_room(orga, type="immediat", debut=None, invites=[{"email": "client@exemple.ci"}])
+    m = mails(tmp)[0]
+    texte = m.get_body(("plain",)).get_content()
+    assert texte.startswith("Bonjour,\n") and "Bonjour ," not in texte
+    assert "Réunion immédiate" in texte and "Salon permanent" not in texte
+    assert m["Subject"] == "Invitation : Comité de pilotage"
+    assert not any(p.get_content_type() == "text/calendar" for p in m.iter_attachments())
+
+
+def test_email_activation_mis_en_forme(app_ctx):
+    admin, tmp = app_ctx["client"]("admin"), app_ctx["tmp"]
+    admin.post("/api/admin/users", json={"nom": "Jean Bamba", "identifiant": "jean.bamba",
+                                         "email": "jean.bamba@opendevops-groupe.net", "role": "organisateur"})
+    m = [x for x in mails(tmp) if x["To"] == "jean.bamba@opendevops-groupe.net"][0]
+    html = _html(m)
+    assert "Choisir mon mot de passe" in html and "jean.bamba" in html and "Organisateur" in html
+
+
+# --- Main levée et fichiers partagés ------------------------------------------------
+
+def test_jeton_permet_de_lever_la_main(app_ctx):
+    orga = app_ctx["client"]("orga")
+    room = new_room(orga)
+    tok = orga.post(f"/api/rooms/{room['id']}/start").json()["token"]
+    assert grants(tok)["canUpdateOwnMetadata"] is True
+    assert orga.post(f"/api/rooms/{room['id']}/participants/u9/baisser-main").status_code == 200
+    assert app_ctx["fake"].muted == ["main:u9"]
+    assert app_ctx["client"]("membre").post(f"/api/rooms/{room['id']}/participants/u9/baisser-main").status_code == 404
+
+
+def _start_with_token(app_ctx):
+    orga = app_ctx["client"]("orga")
+    room = new_room(orga)
+    return orga, room, orga.post(f"/api/rooms/{room['id']}/start").json()["token"]
+
+
+def test_partage_de_fichier_entre_participants(app_ctx):
+    orga, room, tok = _start_with_token(app_ctx)
+    anon = app_ctx["client"]()
+    assert anon.post("/api/meeting-files", files={"fichier": ("x.txt", b"a")}).status_code == 401
+    assert anon.post("/api/meeting-files", files={"fichier": ("x.txt", b"a")}, headers={"Authorization": "Bearer faux"}).status_code == 401
+    r = anon.post("/api/meeting-files", files={"fichier": ("../../Compte rendu.pdf", b"%PDF-1.4 essai", "application/pdf")},
+                  headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 201, r.text
+    f = r.json()
+    assert f["nom"] == "Compte rendu.pdf" and f["taille"] == 14
+    # un invité admis télécharge avec son propre jeton
+    ticket = anon.post(f"/api/invitation/{room['lien'].rsplit('/', 1)[-1]}/demande", json={"nom": "Sarah", "code": room["code_acces"]}).json()["ticket"]
+    wid = orga.get(f"/api/rooms/{room['id']}/waiting").json()[0]["id"]
+    orga.post(f"/api/rooms/{room['id']}/waiting/{wid}/admettre")
+    guest_tok = anon.get(f"/api/invitation/{room['lien'].rsplit('/', 1)[-1]}/demande/{ticket}").json()["token"]
+    d = anon.get(f"/api/meeting-files/{f['id']}", headers={"Authorization": f"Bearer {guest_tok}"})
+    assert d.status_code == 200 and d.content == b"%PDF-1.4 essai"
+    assert "attachment" in d.headers["content-disposition"]
+    # un participant d'une autre réunion ne peut pas le lire
+    _, _, other = _start_with_token(app_ctx)
+    assert anon.get(f"/api/meeting-files/{f['id']}", headers={"Authorization": f"Bearer {other}"}).status_code == 404
+
+
+def test_fichier_trop_gros_et_purge(app_ctx, monkeypatch):
+    from datetime import timedelta as td
+
+    from app.db import Meeting, SessionLocal, utcnow
+    from app.routes import files
+    orga, room, tok = _start_with_token(app_ctx)
+    monkeypatch.setattr(files, "MAX_BYTES", 10)
+    h = {"Authorization": f"Bearer {tok}"}
+    assert orga.post("/api/meeting-files", files={"fichier": ("gros.bin", b"x" * 11)}, headers=h).status_code == 413
+    fid = orga.post("/api/meeting-files", files={"fichier": ("petit.txt", b"ok")}, headers=h).json()["id"]
+    orga.post(f"/api/rooms/{room['id']}/end")
+    assert orga.post("/api/meeting-files", files={"fichier": ("apres.txt", b"ok")}, headers=h).status_code == 409
+    assert files.purge_files() == 0          # réunion terminée depuis moins de 24 h
+    db = SessionLocal()
+    for m in db.query(Meeting).all():
+        m.fin = utcnow() - td(hours=25)
+    db.commit()
+    db.close()
+    assert files.purge_files() == 1
+    assert orga.get(f"/api/meeting-files/{fid}", headers=h).status_code == 404
+
+
+def test_reunions_orphelines_fermees_apres_redemarrage(app_ctx):
+    import asyncio
+    from datetime import timedelta as td
+
+    from app.db import Meeting, SessionLocal, utcnow
+    from app.main import close_orphan_meetings
+    orga = app_ctx["client"]("orga")
+    room = new_room(orga)
+    orga.post(f"/api/rooms/{room['id']}/start")
+    assert asyncio.run(close_orphan_meetings()) == 0        # démarrée il y a moins de 2 minutes
+    db = SessionLocal()
+    for m in db.query(Meeting).all():
+        m.debut = utcnow() - td(minutes=10)
+    db.commit()
+    db.close()
+    assert asyncio.run(close_orphan_meetings()) == 1        # le faux LiveKit ne connaît aucun salon actif
+    assert orga.get(f"/api/rooms/{room['id']}").json()["statut"] != "en_cours"

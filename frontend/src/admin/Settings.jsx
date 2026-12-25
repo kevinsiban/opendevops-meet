@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useConfirm } from '../components/Dialog.jsx';
 
 const Code = ({ children }) => <code style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }}>{children}</code>;
 
@@ -8,14 +9,17 @@ export default function Settings() {
   const [r, setR] = useState(null);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
+  const confirm = useConfirm();
 
   useEffect(() => { api.get('/api/admin/settings').then((d) => { setS(d); setR(d.reglages); }).catch((e) => setErr(e.message)); }, []);
   const flash = (t) => { setOk(t); setErr(''); setTimeout(() => setOk(''), 4000); };
 
   const save = async () => {
+    if (!(await confirm({ titre: 'Enregistrer les paramètres ?', message: 'Les nouvelles limites s’appliquent aux prochains salons et aux prochaines réunions démarrées.', confirmer: 'Enregistrer' }))) return;
     try { setR(await api.put('/api/admin/settings', { ...r })); flash('Paramètres enregistrés.'); } catch (e) { setErr(e.message); }
   };
   const testMail = async () => {
+    if (!(await confirm({ titre: 'Envoyer un e-mail de test ?', message: s.smtp.actif ? 'Un e-mail de test sera envoyé à l’adresse de votre compte administrateur.' : 'L’envoi est désactivé : l’e-mail sera enregistré dans le dossier data/mails.', confirmer: 'Envoyer' }))) return;
     try { flash((await api.post('/api/admin/settings/test-email')).message); } catch (e) { setErr(e.message); }
   };
 

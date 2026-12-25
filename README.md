@@ -367,6 +367,34 @@ Pour l'erreur 553, le mieux est un compte d'envoi propre à Meet, par exemple `m
 
 En attendant, vous pouvez expédier avec l'adresse du compte existant. Les invités verront alors ce domaine comme expéditeur.
 
+**Les invitations d'un salon ne sont pas arrivées**
+
+Les invitations partent une seule fois, à la création du salon (puis à chaque modification de date, à l'annulation et au rappel). Si l'envoi a échoué à ce moment-là, par exemple avant une correction de la section `smtp`, il n'est pas retenté automatiquement.
+
+1. Ouvrez le salon, puis **Modifier**. Le bloc « Notification par e-mail » indique « N invité(s) sur N prévenu(s) par e-mail ».
+2. Cliquez **Renvoyer les invitations**, réservé à l'organisateur du salon et aux administrateurs. Le résultat s'affiche en haut de la page.
+3. Contrôlez le journal : chaque envoi y laisse une trace.
+   ```bash
+   docker compose logs --since 5m api 2>&1 | grep -iE 'meet.mail' | tail -10
+   ```
+   - `Notification « invitation » du salon N : X invité(s)` : l'envoi est lancé.
+   - `E-mail envoyé : … -> adresse` : le serveur de messagerie a accepté l'e-mail. S'il n'arrive pas, cherchez dans le courrier indésirable du destinataire.
+   - `Échec …` : la raison suit, voir le tableau des erreurs ci-dessus.
+
+Pour voir, directement dans la base, combien d'invités ont été prévenus pour les derniers salons :
+```bash
+docker compose exec api python -c "
+import sqlite3
+db = sqlite3.connect('/data/meet.db')
+for r in db.execute('''select r.id, r.nom, r.type, count(i.id), sum(i.notifie_at is not null)
+                       from rooms r left join room_invites i on i.room_id = r.id
+                       group by r.id order by r.id desc limit 5'''):
+    print('salon %s « %s » (%s) : %s invité(s), %s notifié(s)' % r)"
+```
+« 0 invité » signifie que l'adresse n'a pas été ajoutée au salon. Dans le formulaire, elle doit apparaître sous forme de pastille (bouton « Ajouter » ou touche Entrée) avant le clic sur « Créer ».
+
+Attention : `docker compose up -d --force-recreate api`, comme toute recréation du conteneur, efface le journal précédent de l'API. Relevez les lignes d'erreur avant de recréer le conteneur.
+
 **E-mails en courrier indésirable.** Vérifiez SPF, DKIM et DMARC pour le domaine expéditeur. Dans Gmail, « Afficher l'original » indique si chacun est passé.
 
 **Mode natif.** Les mêmes étapes s'appliquent, avec ces équivalents :

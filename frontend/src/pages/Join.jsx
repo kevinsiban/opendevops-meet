@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fmt } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Logo } from '../components/Layout.jsx';
+import { useConfirm } from '../components/Dialog.jsx';
 import { DevicePreview, Ended, MeetingRoom } from '../components/Meeting.jsx';
 
 // Membre ou organisateur connecté : /reunion/:id
@@ -17,6 +18,7 @@ export function MemberJoin() {
   const [waitStart, setWaitStart] = useState(false);
   const [left, setLeft] = useState(false);
   const timer = useRef(null);
+  const confirm = useConfirm();
 
   useEffect(() => {
     api.get(`/api/rooms/${id}`).then(setRoom).catch((e) => setErr(e.message));
@@ -24,6 +26,11 @@ export function MemberJoin() {
   }, [id]);
 
   const enter = async (c) => {
+    if (room.peut_gerer && room.statut !== 'en_cours' && !(await confirm({
+      titre: `Démarrer « ${room.nom} » ?`,
+      message: `La réunion s’ouvre maintenant : ${room.nb_invites ? 'les invités pourront entrer, les externes après votre accord en salle d’attente.' : 'les participants pourront entrer.'}`,
+      confirmer: 'Démarrer la réunion',
+    }))) return;
     setErr(''); setChoices(c);
     const path = room.peut_gerer ? 'start' : 'join';
     try {

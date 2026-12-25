@@ -40,6 +40,13 @@ class FakeLiveKit:
         self.muted.append(identity)
         return True
 
+    async def lower_hand(self, room, identity):
+        self.muted.append(f"main:{identity}")
+
+    def verify_token(self, token):
+        from app.livekit_client import LiveKit
+        return LiveKit().verify_token(token)
+
     def verify_webhook(self, body, auth):
         from app.livekit_client import LiveKit
         return LiveKit().verify_webhook(body, auth)

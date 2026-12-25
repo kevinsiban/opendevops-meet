@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ROLE_LABEL, colorFor, initials } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { useConfirm } from './Dialog.jsx';
 
 export function Logo({ height = 26 }) {
   return <img src="/logo.svg" alt="OpenDevOps" className="logo" style={{ height }} />;
@@ -17,6 +18,11 @@ export function Avatar({ name, size = 30 }) {
 export function TopBar() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
+  const confirm = useConfirm();
+  const quit = async () => {
+    if (!(await confirm({ titre: 'Se déconnecter ?', message: 'Vous devrez saisir à nouveau votre identifiant et votre mot de passe pour revenir.', confirmer: 'Se déconnecter' }))) return;
+    await logout(); nav('/connexion');
+  };
   return (
     <header className="topbar">
       <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
@@ -30,7 +36,7 @@ export function TopBar() {
         <div className="me">
           <div className="who">{user.nom}<small>{ROLE_LABEL[user.role]}</small></div>
           <Avatar name={user.nom} size={36} />
-          <button className="btn small" onClick={async () => { await logout(); nav('/connexion'); }}>Déconnexion</button>
+          <button className="btn small" onClick={quit}>Déconnexion</button>
         </div>
       )}
     </header>
@@ -65,6 +71,11 @@ function Icon({ name }) {
 export function AdminLayout() {
   const { logout } = useAuth();
   const nav = useNavigate();
+  const confirm = useConfirm();
+  const quit = async () => {
+    if (!(await confirm({ titre: 'Se déconnecter ?', message: 'Vous devrez saisir à nouveau votre identifiant et votre mot de passe pour revenir.', confirmer: 'Se déconnecter' }))) return;
+    await logout(); nav('/connexion');
+  };
   return (
     <div className="admin">
       <aside className="side" aria-label="Administration">
@@ -77,7 +88,7 @@ export function AdminLayout() {
         <div className="spacer" />
         <div className="foot">
           <NavLink to="/" style={{ height: 'auto', padding: '6px 0', color: '#D9D6CF' }}>← Mes salons</NavLink>
-          <button onClick={async () => { await logout(); nav('/connexion'); }}>Déconnexion</button>
+          <button onClick={quit}>Déconnexion</button>
         </div>
       </aside>
       <main><Outlet /></main>

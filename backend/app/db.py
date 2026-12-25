@@ -147,6 +147,19 @@ class Recording(Base):
     meeting: Mapped[Meeting] = relationship()
 
 
+class SharedFile(Base):
+    """Fichier partagé dans la discussion d'une réunion (supprimé 24 h après la fin)."""
+    __tablename__ = "shared_files"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_token(18))
+    room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"), index=True)
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id"), index=True)
+    nom: Mapped[str] = mapped_column(String(200))
+    type: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
+    taille: Mapped[int] = mapped_column(Integer, default=0)
+    auteur: Mapped[str] = mapped_column(String(160), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Event(Base):
     """Journal d'activité affiché dans le tableau de bord."""
     __tablename__ = "events"

@@ -29,6 +29,8 @@ export default function Users() {
 
   const create = async (e) => {
     e.preventDefault();
+    const role = ROLES.find(([k]) => k === form.role)[1];
+    if (!(await confirm({ titre: `Créer le compte de ${form.nom} ?`, message: `Rôle : ${role}. Un lien d’activation sera envoyé à ${form.email} pour choisir le mot de passe.`, confirmer: 'Créer le compte' }))) return;
     try {
       await api.post('/api/admin/users', form);
       setForm(EMPTY);
@@ -40,6 +42,8 @@ export default function Users() {
     try { await api.patch(`/api/admin/users/${u.id}`, body); flash(msg); load(); setEdit(null); } catch (ex) { setErr(ex.message); }
   };
   const resend = async (u) => {
+    const invite = u.statut === 'invitation';
+    if (!(await confirm({ titre: invite ? `Renvoyer l’invitation à ${u.nom} ?` : `Envoyer un lien de mot de passe à ${u.nom} ?`, message: invite ? `Un nouveau lien d’activation, valable 72 heures, sera envoyé à ${u.email}.` : `Un lien pour choisir un nouveau mot de passe, valable 72 heures, sera envoyé à ${u.email}. L’ancien mot de passe reste valable tant que le lien n’est pas utilisé.`, confirmer: 'Envoyer' }))) return;
     try { await api.post(`/api/admin/users/${u.id}/activation`); flash(`Nouveau lien envoyé à ${u.email}.`); } catch (ex) { setErr(ex.message); }
   };
   const nbAdmin = users.filter((u) => u.role === 'admin').length;
@@ -62,7 +66,12 @@ export default function Users() {
                   <td><b>{u.nom}</b><span className="sub">{u.email}</span></td>
                   <td>
                     {edit === u.id ? (
-                      <select className="input" style={{ height: 34 }} defaultValue={u.role} autoFocus onBlur={() => setEdit(null)} onChange={(e) => patch(u, { role: e.target.value }, 'Rôle modifié.')}>
+                      <select className="input" style={{ height: 34 }} defaultValue={u.role} autoFocus onBlur={() => setEdit(null)} onChange={async (e) => {
+                        const r = e.target.value;
+                        const label = ROLES.find(([k]) => k === r)[1];
+                        if (await confirm({ titre: `Passer ${u.nom} en ${label.toLowerCase()} ?`, message: ROLES.find(([k]) => k === r)[2] + '.', confirmer: 'Changer le rôle' })) patch(u, { role: r }, 'Rôle modifié.');
+                        else setEdit(null);
+                      }}>
                         {ROLES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
                       </select>
                     ) : <span className={`badge role-${u.role}`}>{ROLE_LABEL[u.role]}</span>}
@@ -76,7 +85,8 @@ export default function Users() {
                         if (a === 'lien') resend(u);
                         if (a === 'off') confirm({ titre: `Désactiver le compte de ${u.nom} ?`, message: 'La personne ne pourra plus se connecter. Ses salons et l’historique sont conservés ; vous pourrez réactiver le compte plus tard.', confirmer: 'Désactiver', danger: true })
                           .then((ok) => ok && patch(u, { actif: false }, 'Compte désactivé.'));
-                        if (a === 'on') patch(u, { actif: true }, 'Compte réactivé.'); }}>
+                        if (a === 'on') confirm({ titre: `Réactiver le compte de ${u.nom} ?`, message: 'La personne pourra de nouveau se connecter avec son mot de passe.', confirmer: 'Réactiver' })
+                          .then((ok) => ok && patch(u, { actif: true }, 'Compte réactivé.')); }}>
                       <option value="">Actions…</option>
                       {u.id !== me.id && <option value="role">Changer le rôle</option>}
                       {u.statut !== 'desactive' && <option value="lien">{u.statut === 'invitation' ? 'Renvoyer l’invitation' : 'Envoyer un lien de mot de passe'}</option>}

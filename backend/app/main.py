@@ -14,7 +14,7 @@ from .common import get_runtime
 from .config import get_settings
 from .db import Room, SessionLocal, init_db, utcnow
 from .notify import notify_room
-from .routes import admin, auth, guest, recordings, rooms, webhook
+from .routes import admin, auth, files, guest, recordings, rooms, webhook
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("meet")
@@ -44,11 +44,42 @@ def send_due_reminders() -> int:
     return len(ids)
 
 
+async def close_orphan_meetings() -> int:
+    """Après un redémarrage, ferme les réunions marquées « en cours » que LiveKit ne connaît plus."""
+    from .db import Meeting
+    from .livekit_client import get_livekit
+    db = SessionLocal()
+    try:
+        running = db.scalars(select(Meeting).where(Meeting.fin.is_(None))).all()
+        if not running:
+            return 0
+        try:
+            active = await get_livekit().active_rooms()
+        except Exception:
+            return 0  # LiveKit injoignable (encore en démarrage) : on réessaiera
+        now = utcnow()
+        n = 0
+        for m in running:
+            if m.room.lk_room not in active and m.debut < now - timedelta(minutes=2):
+                m.fin = now
+                for a in m.presences:
+                    a.depart = a.depart or now
+                n += 1
+        if n:
+            log.info("%s réunion(s) fermée(s) : plus présentes sur le serveur LiveKit", n)
+        db.commit()
+        return n
+    finally:
+        db.close()
+
+
 async def _reminder_loop():
     while True:
         try:
+            await close_orphan_meetings()
             await asyncio.to_thread(send_due_reminders)
             await asyncio.to_thread(recordings.purge_expired)
+            await asyncio.to_thread(files.purge_files)
         except Exception:
             log.exception("Échec des tâches périodiques (rappels, purge des enregistrements)")
         await asyncio.sleep(60)
@@ -67,7 +98,7 @@ async def lifespan(app: FastAPI):
 def create_app(start_background: bool = True) -> FastAPI:
     app = FastAPI(title="OpenDevOps Meet", lifespan=lifespan if start_background else None,
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
-    for r in (auth.router, rooms.router, guest.router, recordings.router, admin.router, webhook.router):
+    for r in (auth.router, rooms.router, guest.router, recordings.router, files.router, admin.router, webhook.router):
         app.include_router(r)
 
     @app.get("/api/health")

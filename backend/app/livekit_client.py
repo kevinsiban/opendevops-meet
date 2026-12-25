@@ -27,6 +27,7 @@ def make_token(room: Room, identity: str, name: str, *, admin: bool, ttl_hours: 
         can_subscribe=True,
         can_publish_data=True,
         can_publish_sources=sources,
+        can_update_own_metadata=True,  # attribut « main » : lever / baisser la main
     )
     return (api.AccessToken(s.livekit_api_key, s.livekit_api_secret)
             .with_identity(identity)
@@ -83,6 +84,15 @@ class LiveKit:
                         room=room.lk_room, identity=identity, track_sid=t.sid, muted=True))
                     done = True
             return done
+
+    async def lower_hand(self, room: Room, identity: str) -> None:
+        async with self._api() as lk:
+            await lk.room.update_participant(api.UpdateParticipantRequest(
+                room=room.lk_room, identity=identity, attributes={"main": ""}))
+
+    def verify_token(self, token: str):
+        s = get_settings()
+        return api.TokenVerifier(s.livekit_api_key, s.livekit_api_secret).verify(token)
 
     async def start_recording(self, room: Room) -> str:
         s = get_settings()
