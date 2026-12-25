@@ -163,7 +163,7 @@ function LeaveButton() {
 }
 
 // Réunion en cours : composants LiveKit (grille, micro, caméra, partage d'écran, discussion).
-export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave }) {
+export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, badge }) {
   const [panel, setPanel] = useState(manage);
   const [drawMode, setDrawMode] = useState(false);
   const confirm = useConfirm();
@@ -191,7 +191,7 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave }) {
     >
       <MeetingContext.Provider value={{ token: conn.token, drawMode, setDrawMode }}>
       <div className="meeting-bar">
-        <div className="title"><Logo height={22} /><b>{title}</b></div>
+        <div className="title"><Logo height={22} /><b>{title}</b>{badge && <span className="role-badge">{badge}</span>}</div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <RecordingControls roomId={roomId} manage={manage} />
           <DrawButton />

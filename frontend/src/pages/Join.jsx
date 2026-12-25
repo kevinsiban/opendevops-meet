@@ -51,7 +51,10 @@ export function MemberJoin() {
 
   if (left) return <Ended><Link className="btn primary" to="/">Retour à mes salons</Link></Ended>;
   if (conn && choices) {
-    return <MeetingRoom conn={conn} title={room.nom} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={() => setLeft(true)} />;
+    const badge = !room.peut_gerer ? null
+      : room.organisateur.id === user.id ? 'Vous êtes organisateur de la réunion'
+        : 'Vous gérez cette réunion en tant qu’administrateur';
+    return <MeetingRoom conn={conn} title={room.nom} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={() => setLeft(true)} badge={badge} />;
   }
   return (
     <div className="prejoin-page">
