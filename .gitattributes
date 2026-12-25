@@ -1,0 +1,5 @@
+# Scripts exécutés sous Linux : toujours en fins de ligne LF
+*.sh text eol=lf
+Caddyfile text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf

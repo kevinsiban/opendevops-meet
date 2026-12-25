@@ -1,0 +1,21 @@
+# Paramètres d'installation sur un serveur Debian 12, communs aux deux modes :
+#   mode natif  : sudo bash deploy/debian/install.sh   (services systemd, sans Docker)
+#   mode Docker : sudo bash deploy/docker/install.sh   (installe Docker s'il est absent)
+# Copiez ce fichier en deploy/install.conf et adaptez-le.
+# Aucun secret ici : les clés sont générées par les scripts (jamais affichées).
+
+# Nom de domaine et port publics de l'application (443 = port HTTPS standard)
+DOMAINE=meet.opendevops-groupe.net
+PORT=443
+
+# Adresse IP publique du serveur, annoncée aux navigateurs pour le flux média.
+# Laissez vide pour que LiveKit la détecte lui-même.
+IP_PUBLIQUE=
+
+# Ports du flux média (à ouvrir sur le pare-feu, en TCP et en UDP)
+LIVEKIT_TCP_PORT=7881
+LIVEKIT_UDP_PORT=7882
+
+# Enregistrement des réunions (oui/non). Mode natif : conteneur Podman pour egress.
+ENREGISTREMENT=oui
+EGRESS_IMAGE=docker.io/livekit/egress:latest

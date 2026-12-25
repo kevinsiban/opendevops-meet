@@ -88,17 +88,59 @@ docker compose down                  # arrêter (les données restent dans data\
 docker compose up -d --build         # redémarrer après une modification
 ```
 
-## Déploiement sur un serveur (production)
+## Installation sur un serveur de production (Debian 12)
 
-1. Faites pointer `meet.opendevops-groupe.net` vers l'adresse IP publique du serveur.
-2. Ouvrez sur le pare-feu : TCP 80 (certificat), le port choisi pour l'application (`MEET_PORT`, par exemple 8443 ou 443), TCP 7881 et UDP 7882 (média).
-3. Copiez le dossier, puis lancez `sh scripts/generer-secrets.sh`. Dans `.env`, passez à la partie « Production » : `MEET_CONFIG_FILE=meet.yaml`, `MEET_PORT`, `MEET_SITE` et `MEET_PUBLIC_URL` avec le même port (tableau plus haut), `ACME_HTTP_PORT=80`, `LIVEKIT_NODE_IP=<IP publique>`. Renseignez aussi `SMTP_PASSWORD`.
-4. Vérifiez la section `smtp` de `config/meet.yaml`.
-5. Donnez le dossier des données au service : `mkdir -p data && sudo chown 10001 data`.
-6. Lancez `docker compose up -d --build`, puis créez l'administrateur comme ci-dessus. Caddy obtient le certificat HTTPS tout seul et redirige `http://` vers l'adresse en `https://`. L'application répond ensuite à l'adresse de `MEET_PUBLIC_URL`, par exemple `https://meet.opendevops-groupe.net:8443`.
-7. Dans **Administration > Paramètres**, cliquez **Envoyer un e-mail de test**.
+Deux modes, au choix, avec le même fichier de paramètres :
 
-Pour fixer les versions LiveKit en production, renseignez `LIVEKIT_VERSION` et `EGRESS_VERSION` dans `.env` (par défaut : `latest`).
+```bash
+cp deploy/install.conf.example deploy/install.conf   # domaine, port, IP publique, ports média, enregistrement
+```
+
+Avant de lancer l'un ou l'autre :
+- Faites pointer `meet.opendevops-groupe.net` vers l'adresse IP publique du serveur.
+- Ouvrez le pare-feu : TCP 80 (certificat HTTPS), le port de l'application (`PORT`, 443 ou un autre comme 8443), TCP 7881 et UDP 7882 (média).
+
+### Mode natif, sans Docker
+
+```bash
+# l'interface se compile une fois, sur votre poste ou sur le serveur (Node 20 ou plus récent)
+(cd frontend && npm ci && npm run build)
+sudo bash deploy/debian/install.sh
+sudo meet-admin creer-admin --identifiant kevin.diomande --nom "Kevin Siban Diomandé" --email kevin.diomande@opendevops-groupe.net
+```
+
+Ce que fait le script :
+
+| Élément | Installation | Service systemd |
+| --- | --- | --- |
+| LiveKit | binaire officiel (`get.livekit.io`) | `livekit` |
+| Redis | paquet Debian | `redis-server` |
+| API | Python 3 et environnement virtuel dans `/opt/meet` | `meet-api` |
+| Interface et HTTPS | fichiers statiques dans `/opt/meet/www`, Caddy (paquet Debian) | `caddy` |
+| Enregistrement | image LiveKit egress dans un conteneur **Podman** (pas Docker). LiveKit déconseille de l'installer hors conteneur | `meet-egress` |
+
+Les fichiers sont rangés ainsi :
+- **Configuration** : `/etc/meet/meet.yaml`. C'est ici que vous réglez `smtp` et la durée de conservation des enregistrements.
+- **Secrets** : `/etc/meet/meet.env`, générés une fois et jamais affichés. Renseignez-y `SMTP_PASSWORD`, puis lancez `sudo systemctl restart meet-api`.
+- **Données** : `/var/lib/meet`, qui contient la base et les enregistrements.
+- **Journaux** : `journalctl -u meet-api -u livekit -u meet-egress -u caddy -f`.
+- **Mise à jour** : copiez la nouvelle version du dossier, recompilez l'interface et relancez `sudo bash deploy/debian/install.sh`. Les secrets, la base et les enregistrements sont conservés.
+
+### Mode Docker
+
+```bash
+sudo bash deploy/docker/install.sh
+docker compose exec api python -m app.cli creer-admin --identifiant kevin.diomande --nom "Kevin Siban Diomandé" --email kevin.diomande@opendevops-groupe.net
+```
+
+Ce que fait le script :
+- Si Docker ou le plugin Compose sont absents, il installe Docker Engine depuis le dépôt officiel de Docker pour Debian.
+- Il crée `.env` avec les clés et les valeurs de production tirées de `install.conf`.
+- Il donne le dossier `data` au service de l'API, puis lance `docker compose up -d --build`. Avec `ENREGISTREMENT=non`, le service egress n'est pas démarré.
+
+Renseignez ensuite `SMTP_PASSWORD` dans `.env`, puis lancez `docker compose up -d`.
+
+Dans les deux modes, Caddy obtient le certificat HTTPS tout seul. Dans **Administration > Paramètres**, cliquez **Envoyer un e-mail de test**.
 
 ## Exploitation
 

@@ -15,6 +15,8 @@ services:
           tcp_port: ${LIVEKIT_TCP_PORT:-7881}
           udp_port: ${LIVEKIT_UDP_PORT:-7882}
           use_external_ip: false
+          # annonce aussi l'adresse du conteneur : le service egress s'y connecte directement
+          advertise_internal_ip: true
         keys:
           ${LIVEKIT_API_KEY:?lancez scripts/generer-secrets}: ${LIVEKIT_API_SECRET:?lancez scripts/generer-secrets}
         webhook:
