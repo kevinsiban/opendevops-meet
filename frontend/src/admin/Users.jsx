@@ -8,7 +8,7 @@ const ROLES = [
   ['organisateur', 'Organisateur', 'Crée ses salons, démarre ses réunions et invite ; ne voit que ses propres salons'],
   ['admin', 'Administrateur', 'Voit et gère tous les salons, les comptes et les paramètres'],
 ];
-const STATUT = { actif: ['Actif', '#3F6B1F'], invitation: ['Invitation envoyée', '#B34700'], desactive: ['Désactivé', '#6B6860'] };
+const STATUT = { actif: ['Actif', '#2F6A17'], invitation: ['Invitation envoyée', '#8A3707'], desactive: ['Désactivé', '#616161'] };
 const EMPTY = { nom: '', identifiant: '', email: '', role: 'membre' };
 
 export default function Users() {

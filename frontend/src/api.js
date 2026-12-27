@@ -67,7 +67,7 @@ export function initials(text = '') {
   return text.replace(/[.@]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 }
 
-const COLORS = ['#3A3833', '#669933', '#B34700', '#4A6B8A', '#7A4E8A', '#2F7A73'];
+const COLORS = ['#C25700', '#3B7D23', '#616161', '#8A3B00', '#2F6A17', '#424242'];
 export function colorFor(text = '') {
   let h = 0;
   for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0;
