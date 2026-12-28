@@ -80,7 +80,7 @@ def _status(db: Session, room: Room, entry: WaitingEntry) -> dict:
     if entry.statut == "admis" and m and m.id == entry.meeting_id:
         identity = f"invite-{entry.id}-{new_token(4)}"
         return {"statut": "admis", "ticket": entry.ticket, "token": make_token(room, identity, entry.nom, admin=False),
-                "url": get_settings().ws_url}
+                "url": get_settings().ws_url, "salon": {"en_cours_depuis": iso(m.debut)}}
     if entry.statut == "attente" and m and m.id == entry.meeting_id:
         return {"statut": "attente", "ticket": entry.ticket}
     return {"statut": "refuse", "ticket": entry.ticket}

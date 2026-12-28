@@ -2,9 +2,26 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fmt } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Logo } from '../components/Layout.jsx';
+import { Marque } from '../components/Layout.jsx';
 import { useConfirm } from '../components/Dialog.jsx';
-import { DevicePreview, Ended, MeetingRoom } from '../components/Meeting.jsx';
+import { Apercu, Fin, MeetingRoom, useAppareils } from '../components/Meeting.jsx';
+
+function Entete({ children }) {
+  return <header className="topbar simple"><Marque />{children}</header>;
+}
+
+// « La réunion est en cours · 5 participants »
+function EtatReunion({ demarre, presents }) {
+  if (!demarre) return <div className="etat-reunion attente">La réunion n’a pas encore commencé</div>;
+  return (
+    <div className="etat-reunion"><span aria-hidden="true" />La réunion est en cours{presents ? ` · ${presents} participant${presents > 1 ? 's' : ''}` : ''}</div>
+  );
+}
+
+function quand(info) {
+  const q = info.debut ? fmt.jourHeure(info.debut, info.duree_min) : '';
+  return [q, `organisé par ${info.organisateur}`].filter(Boolean).join(' · ');
+}
 
 // Membre ou organisateur connecté : /reunion/:id
 export function MemberJoin() {
@@ -16,71 +33,90 @@ export function MemberJoin() {
   const [conn, setConn] = useState(null);
   const [choices, setChoices] = useState(null);
   const [waitStart, setWaitStart] = useState(false);
-  const [left, setLeft] = useState(false);
+  const [fin, setFin] = useState(null);
+  const [nom, setNom] = useState(user.nom);
   const timer = useRef(null);
   const confirm = useConfirm();
+  const app = useAppareils({ micOff: room?.micros_coupes });
 
+  const charger = () => api.get(`/api/rooms/${id}`).then(setRoom).catch((e) => setErr(e.message));
   useEffect(() => {
-    api.get(`/api/rooms/${id}`).then(setRoom).catch((e) => setErr(e.message));
+    charger();
     return () => clearInterval(timer.current);
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const enter = async (c) => {
+  const enter = async (e) => {
+    e?.preventDefault();
     if (room.peut_gerer && room.statut !== 'en_cours' && !(await confirm({
       titre: `Démarrer « ${room.nom} » ?`,
-      message: `La réunion s’ouvre maintenant : ${room.nb_invites ? 'les invités pourront entrer, les externes après votre accord en salle d’attente.' : 'les participants pourront entrer.'}`,
+      message: `La réunion s’ouvre maintenant : ${room.nb_invites ? 'les invités reçoivent un e-mail, les externes entrent après votre accord en salle d’attente.' : 'les participants pourront entrer.'}`,
       confirmer: 'Démarrer la réunion',
     }))) return;
-    setErr(''); setChoices(c);
+    setErr(''); setChoices(app.choix(nom.trim() || user.nom)); setFin(null);
     const path = room.peut_gerer ? 'start' : 'join';
     try {
       setConn(await api.post(`/api/rooms/${id}/${path}`));
       setWaitStart(false);
       clearInterval(timer.current);
-    } catch (e) {
-      if (e.status === 409 && !room.peut_gerer) {
+    } catch (ex) {
+      if (ex.status === 409 && !room.peut_gerer) {
         // pas encore démarrée : on réessaie toutes les 5 secondes
         setWaitStart(true);
         clearInterval(timer.current);
         timer.current = setInterval(async () => {
           try { setConn(await api.post(`/api/rooms/${id}/join`)); setWaitStart(false); clearInterval(timer.current); } catch { /* attendre */ }
         }, 5000);
-      } else setErr(e.message);
+      } else setErr(ex.message);
     }
   };
 
-  if (left) return <Ended><Link className="btn primary" to="/">Retour à mes salons</Link></Ended>;
+  const quitter = (info) => { setConn(null); setFin(info); charger(); };
+
+  if (fin) {
+    return (
+      <Fin info={fin} room={room} titre={room?.nom}
+        rejoindre={room?.statut === 'en_cours' ? () => enter() : null}
+        actions={<Link className="btn grand" to="/">Retour à mes salons</Link>}
+        programmer={room?.peut_gerer ? () => nav('/salons/nouveau') : null} />
+    );
+  }
   if (conn && choices) {
     const badge = !room.peut_gerer ? null
-      : room.organisateur.id === user.id ? 'Vous êtes organisateur de la réunion'
-        : 'Vous gérez cette réunion en tant qu’administrateur';
-    return <MeetingRoom conn={conn} title={room.nom} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={() => setLeft(true)} badge={badge} />;
+      : room.organisateur.id === user.id ? 'Vous organisez' : 'Vous gérez cette réunion';
+    return <MeetingRoom conn={conn} title={room.nom} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={quitter} badge={badge} depuis={conn.salon?.en_cours_depuis} />;
   }
+  const libelle = room?.peut_gerer ? (room.statut === 'en_cours' ? 'Rejoindre la réunion' : 'Démarrer la réunion') : 'Rejoindre la réunion';
   return (
     <div className="prejoin-page">
-      <header className="topbar"><Logo /><button className="btn small" onClick={() => nav('/')}>Mes salons</button></header>
-      <div className="prejoin">
-        {room ? <DevicePreview name={user.nom} micOff={room.micros_coupes} disabled={waitStart}
-          joinLabel={room.peut_gerer ? (room.statut === 'en_cours' ? 'Rejoindre la réunion' : 'Démarrer la réunion') : 'Rejoindre la réunion'} onJoin={enter} />
-          : <div className="waiting"><div className="spinner" /></div>}
-        <div className="info">
+      <Entete><Link className="btn" to="/">Mes salons</Link></Entete>
+      <main className="prejoin">
+        {room ? <Apercu app={app} nom={nom} /> : <div className="waiting"><div className="spinner" /></div>}
+        <form className="prejoin-carte" onSubmit={enter}>
           {err && <div className="error" role="alert">{err}</div>}
           {room && <>
-            <span className="eyebrow">{room.peut_gerer ? 'Vous organisez' : 'Invitation'}</span>
-            <h1>{room.nom}</h1>
-            <p className="muted" style={{ margin: 0 }}>Organisé par {room.organisateur.nom}{room.debut ? ` · ${fmt.date(room.debut)}` : ''}</p>
-            {room.description && <p style={{ margin: 0, lineHeight: 1.5 }}>{room.description}</p>}
-            {waitStart && <div className="notice">La réunion n’a pas encore commencé. Vous entrerez automatiquement dès que l’organisateur l’aura démarrée.</div>}
+            <div className="prejoin-tete">
+              <span className="eyebrow">{room.peut_gerer ? 'Vous organisez' : 'Invitation'}</span>
+              <h1>{room.nom}</h1>
+              <p>{quand({ ...room, organisateur: room.organisateur.nom })}</p>
+            </div>
+            {(room.statut === 'en_cours' || !room.peut_gerer) && <EtatReunion demarre={room.statut === 'en_cours'} presents={room.nb_presents} />}
+            {room.description && <p className="prejoin-desc">{room.description}</p>}
+            <label className="field">Votre nom
+              <input value={nom} onChange={(e) => setNom(e.target.value)} required minLength={2} />
+            </label>
+            {waitStart
+              ? <div className="notice">La réunion n’a pas encore commencé. Vous entrerez automatiquement dès que l’organisateur l’aura démarrée.</div>
+              : <button className="btn primary block grand" disabled={nom.trim().length < 2}>{libelle}</button>}
             {room.peut_gerer && (
-              <div className="card" style={{ gap: 8 }}>
-                <span className="small muted">Lien pour les invités externes</span>
+              <div className="prejoin-lien">
+                <span>Lien pour les invités externes</span>
                 <span className="readonly">{room.lien}</span>
-                <span className="small muted">Code d’accès : <b style={{ color: '#1C1D21' }}>{room.code_acces}</b></span>
+                <span>Code d’accès : <b>{room.code_acces}</b></span>
               </div>
             )}
           </>}
-        </div>
-      </div>
+        </form>
+      </main>
     </div>
   );
 }
@@ -92,18 +128,22 @@ export function GuestJoin() {
   const [info, setInfo] = useState(null);
   const [err, setErr] = useState('');
   const [code, setCode] = useState('');
+  const [nom, setNom] = useState('');
   const [state, setState] = useState('form'); // form | attente | reunion | refuse | fini
   const [conn, setConn] = useState(null);
   const [choices, setChoices] = useState(null);
+  const [fin, setFin] = useState(null);
   const poll = useRef(null);
+  const app = useAppareils({ micOff: true });
 
+  const charger = () => api.get(`/api/invitation/${token}`).then((i) => {
+    if (i.compte) nav(`/reunion/${i.compte.room_id}`, { replace: true });
+    else setInfo(i);
+  }).catch((e) => setErr(e.message));
   useEffect(() => {
-    api.get(`/api/invitation/${token}`).then((i) => {
-      if (i.compte) nav(`/reunion/${i.compte.room_id}`, { replace: true });
-      else setInfo(i);
-    }).catch((e) => setErr(e.message));
+    charger();
     return () => clearInterval(poll.current);
-  }, [token, nav]);
+  }, [token, nav]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handle = (r) => {
     if (r.statut === 'admis') { clearInterval(poll.current); setConn(r); setState('reunion'); }
@@ -111,50 +151,61 @@ export function GuestJoin() {
     else setState('attente');
   };
 
-  const ask = async (c) => {
-    setErr(''); setChoices(c);
+  const ask = async (e) => {
+    e?.preventDefault();
+    setErr(''); setChoices(app.choix(nom.trim()));
     try {
-      const r = await api.post(`/api/invitation/${token}/demande`, { nom: c.username.trim(), code });
+      const r = await api.post(`/api/invitation/${token}/demande`, { nom: nom.trim(), code });
       handle(r);
       if (r.statut === 'attente') {
         poll.current = setInterval(async () => {
           try { handle(await api.get(`/api/invitation/${token}/demande/${r.ticket}`)); } catch { /* réessayer */ }
         }, 2500);
       }
-    } catch (e) { setErr(e.message); }
+    } catch (ex) { setErr(ex.message); }
   };
 
-  if (state === 'reunion') return <MeetingRoom conn={conn} title={info.nom} manage={false} choices={choices} onLeave={() => setState('fini')} />;
-  if (state === 'fini') return <Ended />;
-  if (state === 'refuse') return <Ended text="L’organisateur n’a pas accepté votre demande." />;
+  if (state === 'reunion') {
+    return <MeetingRoom conn={conn} title={info.nom} manage={false} choices={choices} depuis={conn.salon?.en_cours_depuis}
+      onLeave={(i) => { setFin(i); setState('fini'); charger(); }} />;
+  }
+  if (state === 'fini') {
+    return <Fin info={fin} titre={info.nom} organisateur={info.organisateur} invite
+      rejoindre={fin?.raison !== 'terminee' ? () => { setFin(null); setState('form'); } : null} />;
+  }
+  if (state === 'refuse') return <Fin info={{ raison: 'refuse' }} titre={info.nom} organisateur={info.organisateur} invite />;
 
   return (
     <div className="prejoin-page">
-      <header className="topbar"><Logo /></header>
-      <div className="prejoin">
-        {info ? <DevicePreview micOff joinLabel="Rejoindre la réunion" onJoin={ask} disabled={state === 'attente' || code.trim().length < 4} />
-          : <div className="waiting">{!err && <div className="spinner" />}</div>}
-        <div className="info">
+      <Entete />
+      <main className="prejoin">
+        {info ? <Apercu app={app} nom={nom} /> : <div className="waiting">{!err && <div className="spinner" />}</div>}
+        <form className="prejoin-carte" onSubmit={ask}>
           {err && <div className="error" role="alert">{err}</div>}
           {info && <>
-            <span className="eyebrow">Invitation</span>
-            <h1>{info.nom}</h1>
-            <p className="muted" style={{ margin: 0 }}>Organisé par {info.organisateur}{info.debut ? ` · ${fmt.date(info.debut)}` : ''}{info.demarre ? ` · ${info.nb_presents} personne${info.nb_presents > 1 ? 's' : ''} dans la salle` : ''}</p>
+            <div className="prejoin-tete">
+              <span className="eyebrow">Invitation</span>
+              <h1>{info.nom}</h1>
+              <p>{quand(info)}</p>
+            </div>
+            <EtatReunion demarre={info.demarre} presents={info.nb_presents} />
             {state === 'attente' ? (
-              <div className="card waiting"><div className="spinner" /><b>Vous êtes en salle d’attente</b><span className="muted">L’organisateur va vous faire entrer.</span></div>
+              <div className="waiting salle"><div className="spinner" /><b>Vous êtes en salle d’attente</b><span className="muted">L’organisateur va vous faire entrer.</span></div>
             ) : (
               <>
-                <label className="field">Code d’accès (reçu par e-mail)
-                  <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+                <label className="field">Votre nom
+                  <input value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="name" required minLength={2} />
                 </label>
-                <p className="help" style={{ margin: 0 }}>
-                  Indiquez votre nom à gauche, puis « Rejoindre ». {info.demarre ? '' : 'La réunion n’a pas encore commencé : réessayez quand l’organisateur l’aura démarrée.'} Le son et la vidéo ne passent que par les serveurs d’OpenDevOps.
-                </p>
+                <label className="field">Code d’accès
+                  <input inputMode="numeric" autoComplete="one-time-code" placeholder="6 chiffres reçus par e-mail" value={code} onChange={(e) => setCode(e.target.value)} required />
+                </label>
+                <button className="btn primary block grand" disabled={nom.trim().length < 2 || code.trim().length < 4}>Demander à entrer</button>
+                <p className="help">L’organisateur vous fait entrer depuis la salle d’attente. Vous avez un compte OpenDevOps ? <Link to={`/connexion?suite=/i/${token}`}>Connectez-vous</Link> pour entrer directement.</p>
               </>
             )}
           </>}
-        </div>
-      </div>
+        </form>
+      </main>
     </div>
   );
 }

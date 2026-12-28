@@ -39,6 +39,7 @@ export const api = {
 const DATE = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const SHORT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const TIME = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const JOUR = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 
 export const fmt = {
   date: (iso) => (iso ? DATE.format(new Date(iso)) : ''),
@@ -49,6 +50,19 @@ export const fmt = {
     if (!iso) return '';
     const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
     return m < 60 ? `Depuis ${m} min` : `Depuis ${fmt.duree(m)}`;
+  },
+  // « lun. 5 janv. · 09:00 », et avec une durée « … · 09:00 à 10:00 »
+  jourHeure: (iso, dureeMin) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const fin = dureeMin ? ` à ${TIME.format(new Date(d.getTime() + dureeMin * 60000))}` : '';
+    return `${JOUR.format(d)} · ${TIME.format(d)}${fin}`;
+  },
+  // « depuis 12 min », « depuis 1 h 04 »
+  ecoule: (iso) => {
+    if (!iso) return '';
+    const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+    return `depuis ${fmt.duree(m)}`;
   },
   relatif: (iso) => {
     if (!iso) return 'Jamais';
@@ -67,7 +81,7 @@ export function initials(text = '') {
   return text.replace(/[.@]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 }
 
-const COLORS = ['#C25700', '#3B7D23', '#616161', '#8A3B00', '#2F6A17', '#424242'];
+const COLORS = ['#C25700', '#2F80ED', '#669933', '#8A5CC2', '#B7791F', '#3D7A8C'];
 export function colorFor(text = '') {
   let h = 0;
   for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0;

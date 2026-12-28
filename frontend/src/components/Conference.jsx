@@ -3,17 +3,18 @@
 //  - le dessin sur le partage d'écran par la personne qui partage (traits envoyés en direct) ;
 //  - une discussion avec émoticônes et partage de fichiers.
 import {
-  CarouselLayout, ConnectionStateToast, ControlBar, FocusLayout, FocusLayoutContainer, GridLayout,
+  CarouselLayout, ConnectionStateToast, FocusLayout, FocusLayoutContainer, GridLayout,
   LayoutContextProvider, ParticipantTile, RoomAudioRenderer, isTrackReference, useChat, useCreateLayoutContext,
-  useDataChannel, useLayoutContext, useLocalParticipant, useParticipantAttributes, usePinnedTracks, useRoomContext,
-  useTrackRefContext, useTracks,
+  useDataChannel, useLocalParticipant, useParticipantAttributes, usePinnedTracks, useRoomContext,
+  useIsMuted, useSpeakingParticipants, useTrackRefContext, useTracks,
 } from '@livekit/components-react';
 import { ParticipantEvent, RoomEvent, Track } from 'livekit-client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useConfirm } from './Dialog.jsx';
 import { taille } from './Recording.jsx';
+import { colorFor, initials } from '../api.js';
 
-export const MeetingContext = createContext({ token: '', drawMode: false, setDrawMode: () => {} });
+export const MeetingContext = createContext({ token: '', drawMode: false, setDrawMode: () => {}, stats: { current: {} } });
 const useMeeting = () => useContext(MeetingContext);
 
 const enc = new TextEncoder();
@@ -36,7 +37,7 @@ export function useHandRaised(participant) {
   return Boolean(attributes?.main);
 }
 
-export function RaiseHandButton() {
+export function useMainLevee() {
   const { localParticipant } = useLocalParticipant();
   const raised = useHandRaised(localParticipant);
   const confirm = useConfirm();
@@ -46,22 +47,23 @@ export function RaiseHandButton() {
       : { titre: 'Lever la main ?', message: 'Une icône de main apparaît sur votre vignette : l’organisateur saura que vous souhaitez prendre la parole.', confirmer: 'Lever la main' });
     if (ok) localParticipant.setAttributes({ main: raised ? '' : String(Date.now()) }).catch(() => {});
   };
-  return (
-    <button className={`btn small ${raised ? 'hand-on' : 'ghost'}`} onClick={toggle} aria-pressed={raised}
-      title={raised ? 'Baisser la main' : 'Lever la main'}>
-      <HandIcon size={16} />{raised ? 'Baisser la main' : 'Lever la main'}
-    </button>
-  );
+  return { raised, toggle };
 }
 
 function Tile() {
   const trackRef = useTrackRefContext();
   const raised = useHandRaised(trackRef.participant);
+  const muet = useIsMuted(trackRef);
+  const video = isTrackReference(trackRef) && !muet;
+  const nom = trackRef.participant.name || trackRef.participant.identity || '';
   return (
     <div className="meet-tile">
       <ParticipantTile trackRef={trackRef} />
+      {!video && trackRef.source !== Track.Source.ScreenShare && (
+        <span className="tuile-initiales" aria-hidden="true" style={{ background: colorFor(nom) }}>{initials(nom)}</span>
+      )}
       {raised && trackRef.source !== Track.Source.ScreenShare && (
-        <span className="hand-badge" title="Main levée"><HandIcon size={20} /></span>
+        <span className="hand-badge" title="Main levée"><HandIcon size={14} />Main levée</span>
       )}
     </div>
   );
@@ -237,7 +239,7 @@ function Annotations({ trackRef }) {
   );
 }
 
-export function DrawButton() {
+export function useDessin() {
   const { isScreenShareEnabled } = useLocalParticipant();
   const { drawMode, setDrawMode } = useMeeting();
   const confirm = useConfirm();
@@ -248,14 +250,7 @@ export function DrawButton() {
       : { titre: 'Dessiner sur votre partage d’écran ?', message: 'Tracez directement sur l’image partagée : tous les participants voient vos traits en direct. Les dessins ne figurent pas dans l’enregistrement.', confirmer: 'Activer le dessin' });
     if (ok) setDrawMode(!drawMode);
   };
-  if (!isScreenShareEnabled) return null;
-  return (
-    <button className={`btn small ${drawMode ? 'hand-on' : 'ghost'}`} aria-pressed={drawMode} onClick={toggle}
-      title="Dessiner sur votre partage d’écran : les participants voient les traits en direct">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
-      {drawMode ? 'Dessin activé' : 'Dessiner'}
-    </button>
-  );
+  return { visible: isScreenShareEnabled, drawMode, toggle };
 }
 
 // --- Discussion : émoticônes et fichiers -----------------------------------------------
@@ -267,9 +262,8 @@ function heure(ts) {
   return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
-function Chat() {
-  const { token } = useMeeting();
-  const layout = useLayoutContext();
+export function Chat({ visible, onUnread }) {
+  const { token, stats } = useMeeting();
   const { localParticipant } = useLocalParticipant();
   const { chatMessages, send, isSending } = useChat();
   const [files, setFiles] = useState([]);
@@ -280,7 +274,7 @@ function Chat() {
   const input = useRef(null);
   const fileInput = useRef(null);
   const list = useRef(null);
-  const show = layout.widget.state?.showChat;
+  const show = visible;
 
   const { send: sendFileMsg } = useDataChannel('meet-fichiers', (msg) => {
     try {
@@ -297,15 +291,15 @@ function Chat() {
   // pastille « non lus » sur le bouton Discussion (envoyée seulement quand le nombre change)
   const seen = useRef(0);
   const lastUnread = useRef(-1);
-  const dispatch = layout.widget.dispatch;
   useEffect(() => {
     if (show) seen.current = items.length;
     const unread = show ? 0 : items.slice(seen.current).filter((i) => !i.local).length;
     if (unread !== lastUnread.current) {
       lastUnread.current = unread;
-      dispatch?.({ msg: 'unread_msg', count: unread });
+      onUnread?.(unread);
     }
-  }, [items, show, dispatch]);
+  }, [items, show, onUnread]);
+  useEffect(() => { if (stats?.current) stats.current.fichiers = files.length; }, [files.length, stats]);
 
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }); }, [items.length, show]);
 
@@ -362,23 +356,20 @@ function Chat() {
 
   if (!show) return null;
   return (
-    <aside className="meet-chat" aria-label="Discussion">
-      <div className="meet-chat-head">
-        <b>Discussion</b>
-        <button className="btn small ghost" onClick={() => layout.widget.dispatch?.({ msg: 'toggle_chat' })} aria-label="Fermer la discussion">×</button>
-      </div>
+    <div className="meet-chat" role="tabpanel" aria-label="Discussion">
       <div className="meet-chat-list" ref={list}>
         {items.length === 0 && <p className="muted small" style={{ margin: 0 }}>Aucun message pour l’instant. Les fichiers partagés restent disponibles 24 heures après la réunion.</p>}
         {items.map((i) => (
           <div key={`${i.kind}-${i.id}`} className={`meet-msg ${i.local ? 'me' : ''}`}>
-            <span className="meet-msg-meta">{i.local ? 'Vous' : i.from} · {heure(i.ts)}</span>
+            <span className="meet-msg-meta"><b>{i.local ? 'Vous' : i.from}</b> <time>{heure(i.ts)}</time></span>
             {i.kind === 'texte'
               ? <span className="meet-msg-body">{i.text}</span>
               : (
-                <button className="meet-file" onClick={() => download(i)} title="Télécharger">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6M12 12v6M9 15l3 3 3-3" /></svg>
-                  <span><b>{i.nom}</b><span className="muted small" style={{ display: 'block' }}>{taille(i.taille)} · Télécharger</span></span>
-                </button>
+                <span className="meet-file">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFB27A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6" /></svg>
+                  <span className="meet-file-nom">{i.nom} · {taille(i.taille)}</span>
+                  <button type="button" className="lien-clair" onClick={() => download(i)}>Télécharger</button>
+                </span>
               )}
           </div>
         ))}
@@ -399,9 +390,9 @@ function Chat() {
         <input ref={fileInput} type="file" hidden onChange={(e) => upload(e.target.files?.[0])} />
         <input ref={input} className="meet-chat-input" placeholder={busy ? 'Envoi du fichier…' : 'Votre message'} value={text}
           onChange={(e) => setText(e.target.value)} maxLength={2000} aria-label="Message" />
-        <button className="btn small primary" disabled={isSending || !text.trim()}>Envoyer</button>
+        <button className="btn primary" disabled={isSending || !text.trim()}>Envoyer</button>
       </form>
-    </aside>
+    </div>
   );
 }
 
@@ -422,17 +413,39 @@ function ScreenShareGuard() {
 
 // --- Mise en page ------------------------------------------------------------------
 
+function useMobile() {
+  const q = '(max-width: 600px)';
+  const [m, setM] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const f = () => setM(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, []);
+  return m;
+}
+
 export function Conference() {
-  const [widget, setWidget] = useState({ showChat: false, unreadMessages: 0 });
   const layout = useCreateLayoutContext();
+  const mobile = useMobile();
   const tracks = useTracks(
     [{ source: Track.Source.Camera, withPlaceholder: true }, { source: Track.Source.ScreenShare, withPlaceholder: false }],
     { updateOnlyOn: [RoomEvent.ActiveSpeakersChanged], onlySubscribed: false },
   );
   const screens = tracks.filter(isTrackReference).filter((t) => t.publication.source === Track.Source.ScreenShare);
-  const focus = usePinnedTracks(layout)?.[0];
-  const others = tracks.filter((t) => !sameTrack(t, focus));
+  const pinned = usePinnedTracks(layout)?.[0];
+  const speakers = useSpeakingParticipants();
+  // sur un téléphone : la personne qui parle en grand (sinon le premier autre participant), les autres en bande
+  const parleur = useRef(null);
   const auto = useRef(null);
+  let focus = pinned;
+  if (!focus && mobile && tracks.length > 1) {
+    const actif = speakers.find((p) => !p.isLocal);
+    if (actif) parleur.current = actif.identity;
+    focus = tracks.find((t) => t.source === Track.Source.Camera && t.participant.identity === parleur.current)
+      || tracks.find((t) => t.source === Track.Source.Camera && !t.participant.isLocal) || tracks[0];
+  }
+  const others = tracks.filter((t) => !sameTrack(t, focus));
 
   // un partage d'écran (y compris le sien, pour pouvoir dessiner dessus) passe au premier plan
   useEffect(() => {
@@ -448,12 +461,12 @@ export function Conference() {
 
   return (
     <div className="lk-video-conference">
-      <LayoutContextProvider value={layout} onWidgetChange={setWidget}>
+      <LayoutContextProvider value={layout}>
         <div className="lk-video-conference-inner">
           {focus ? (
-            <div className="lk-focus-layout-wrapper">
+            <div className={`lk-focus-layout-wrapper ${mobile ? 'mobile' : ''}`}>
               <FocusLayoutContainer>
-                <CarouselLayout tracks={others}><Tile /></CarouselLayout>
+                <CarouselLayout tracks={others} orientation={mobile ? 'horizontal' : undefined}><Tile /></CarouselLayout>
                 {focus.source === Track.Source.ScreenShare && isTrackReference(focus)
                   ? <Annotations trackRef={focus} />
                   : <FocusLayout trackRef={focus} />}
@@ -464,9 +477,7 @@ export function Conference() {
               <GridLayout tracks={tracks}><Tile /></GridLayout>
             </div>
           )}
-          <ControlBar controls={{ chat: true, leave: false }} />
         </div>
-        <Chat key="chat" unread={widget.unreadMessages} />
       </LayoutContextProvider>
       <RoomAudioRenderer />
       <ConnectionStateToast />

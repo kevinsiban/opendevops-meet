@@ -55,6 +55,7 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
         "organisateur": {"id": room.owner.id, "nom": room.owner.nom},
         "statut": room_status(db, room),
         "en_cours_depuis": iso(m.debut) if m else None,
+        "nb_presents": len([p for p in m.presences if not p.depart]) if m else 0,
         "nb_invites": len(room.invites),
         "invites_initiales": [initials(i.nom or i.email) for i in room.invites[:4]],
         "peut_gerer": manage,

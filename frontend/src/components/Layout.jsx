@@ -1,10 +1,23 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ROLE_LABEL, colorFor, initials } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useConfirm } from './Dialog.jsx';
 
 export function Logo({ height = 26 }) {
   return <img src="/logo.svg" alt="OpenDevOps" className="logo" style={{ height }} />;
+}
+
+// Marque des pages utilisateur : pictogramme caméra et nom
+export function Marque({ court = false }) {
+  return (
+    <span className="marque">
+      <span className="marque-picto" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="12" height="12" rx="2" /><path d="M15 10l6-3v10l-6-3" /></svg>
+      </span>
+      <span className="marque-nom">{court ? <span className="marque-court">Meet</span> : <>OpenDevOps <span>Meet</span></>}</span>
+    </span>
+  );
 }
 
 export function Avatar({ name, size = 30 }) {
@@ -18,25 +31,39 @@ export function Avatar({ name, size = 30 }) {
 export function TopBar() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
+  const loc = useLocation();
   const confirm = useConfirm();
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { setMenu(false); }, [loc.pathname]);
   const quit = async () => {
     if (!(await confirm({ titre: 'Se déconnecter ?', message: 'Vous devrez saisir à nouveau votre identifiant et votre mot de passe pour revenir.', confirmer: 'Se déconnecter' }))) return;
     await logout(); nav('/connexion');
   };
   return (
     <header className="topbar">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 28 }}>
-        <Logo />
-        <nav aria-label="Navigation principale">
-          <NavLink to="/" end>Mes salons</NavLink>
-          {user?.role === 'admin' && <NavLink to="/admin">Administration</NavLink>}
-        </nav>
-      </div>
+      <Marque />
+      <nav aria-label="Navigation principale" className="topbar-nav">
+        <NavLink to="/" end>Mes salons</NavLink>
+        {user?.role === 'admin' && <NavLink to="/admin">Administration</NavLink>}
+      </nav>
       {user && (
         <div className="me">
-          <div className="who">{user.nom}<small>{ROLE_LABEL[user.role]}</small></div>
-          <Avatar name={user.nom} size={36} />
-          <button className="btn small" onClick={quit}>Déconnexion</button>
+          <Avatar name={user.nom} size={32} />
+          <span className="who">{user.nom}</span>
+          <button className="btn" onClick={quit}>Déconnexion</button>
+        </div>
+      )}
+      {user && (
+        <button className="menu-btn" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+        </button>
+      )}
+      {user && menu && (
+        <div className="menu-mobile">
+          <div className="menu-qui"><Avatar name={user.nom} size={32} /><span>{user.nom}<small>{ROLE_LABEL[user.role]}</small></span></div>
+          <NavLink to="/" end>Mes salons</NavLink>
+          {user.role === 'admin' && <NavLink to="/admin">Administration</NavLink>}
+          <button onClick={quit}>Déconnexion</button>
         </div>
       )}
     </header>
@@ -96,7 +123,7 @@ export function AdminLayout() {
   );
 }
 
-export function StatusBadge({ statut, debut, depuis }) {
+export function StatusBadge({ statut }) {
   if (statut === 'en_cours') return <span className="badge live">En cours</span>;
   if (statut === 'permanent') return <span className="badge">Permanent</span>;
   if (statut === 'termine') return <span className="badge">Terminé</span>;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { api, colorFor, fmt } from '../api.js';
+import { api, fmt } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { StatusBadge } from '../components/Layout.jsx';
 
@@ -16,6 +16,7 @@ export default function Rooms() {
   const [q, setQ] = useState('');
   const [filtre, setFiltre] = useState('tous');
   const [copied, setCopied] = useState(null);
+  const [menu, setMenu] = useState(null);
   const canCreate = ['organisateur', 'admin'].includes(user.role);
 
   const load = () => api.get('/api/rooms').then(setRooms).catch((e) => setErr(e.message));
@@ -36,22 +37,31 @@ export default function Rooms() {
     setTimeout(() => setCopied(null), 1500);
   };
 
+  const quand = (r) => (r.statut === 'en_cours' ? fmt.ecoule(r.en_cours_depuis) : r.debut ? fmt.jourHeure(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert');
+  const nbInvites = (r) => `${r.nb_invites} invité${r.nb_invites > 1 ? 's' : ''}`;
+  const ouvrir = (r) => nav(`/reunion/${r.id}`);
+  const action = (r) => (r.statut === 'en_cours' ? 'Rejoindre' : r.peut_gerer ? 'Démarrer' : 'Ouvrir');
+
   return (
-    <div className="page">
+    <div className={`page salons-page ${canCreate ? 'avec-barre' : ''}`}>
       <div className="page-head">
         <div>
-          <h1 style={{ fontSize: 34 }}>Mes salons</h1>
-          <p>{canCreate ? 'Les salons que vous organisez' : 'Les réunions auxquelles vous êtes invité'}{live ? ` · ${live} en cours` : ''}</p>
+          <h1>Mes salons</h1>
+          <p>{canCreate ? 'Les salons que vous organisez' : 'Les réunions auxquelles vous êtes invité'}{live ? <> · <b className="txt-vert">{live} en cours</b></> : ''}</p>
         </div>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <input className="input" style={{ minWidth: 260 }} placeholder="Rechercher un salon" aria-label="Rechercher un salon" value={q} onChange={(e) => setQ(e.target.value)} />
-          {canCreate && <Link to="/salons/nouveau" className="btn primary">+ Nouveau salon</Link>}
+        <div className="page-actions">
+          <label className="recherche">
+            <span className="sr-only">Rechercher un salon</span>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#616161" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            <input type="search" placeholder="Rechercher un salon" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+          {canCreate && <Link to="/salons/nouveau" className="btn primary grand nouveau-haut"><Plus />Nouveau salon</Link>}
         </div>
       </div>
 
       <div className="chips" role="group" aria-label="Filtrer">
         {FILTRES.map(([k, label]) => (
-          <button key={k} className={`chip ${filtre === k ? 'on' : ''}`} onClick={() => setFiltre(k)}>
+          <button key={k} className={`chip ${filtre === k ? 'on' : ''}`} aria-pressed={filtre === k} onClick={() => setFiltre(k)}>
             {label} · {k === 'tous' ? (rooms || []).length : count(k)}
           </button>
         ))}
@@ -66,27 +76,44 @@ export default function Rooms() {
 
       <div className="rooms">
         {shown.map((r) => (
-          <article key={r.id} className="room-card">
+          <article key={r.id} className={`room-card ${r.statut === 'en_cours' ? 'live' : ''}`}>
             <div className="top">
               <StatusBadge statut={r.statut} />
-              <span>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.date(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert'}</span>
+              <span>{quand(r)}</span>
             </div>
             <h3>{r.nom}</h3>
             <p>{r.description || (r.peut_gerer ? '' : `Organisé par ${r.organisateur.nom}`)}</p>
             <div className="bottom">
-              <div className="avatars">
-                {r.invites_initiales.map((i, k) => <span key={k} className="avatar" style={{ background: colorFor(i + k) }}>{i}</span>)}
-              </div>
-              <span className="grow">{r.nb_invites} invité{r.nb_invites > 1 ? 's' : ''}</span>
-              {r.peut_gerer && <button className="btn small" title="Copier le lien d’invitation" onClick={() => copy(r)}>{copied === r.id ? 'Copié' : 'Lien'}</button>}
-              {r.peut_gerer && <button className="btn small" onClick={() => nav(`/salons/${r.id}/modifier`)}>Modifier</button>}
-              {r.peut_gerer
-                ? <button className="btn small primary" onClick={() => nav(`/reunion/${r.id}`)}>{r.statut === 'en_cours' ? 'Rejoindre' : 'Démarrer'}</button>
-                : <button className={`btn small ${r.statut === 'en_cours' ? 'primary' : 'dark'}`} onClick={() => nav(`/reunion/${r.id}`)}>{r.statut === 'en_cours' ? 'Rejoindre' : 'Ouvrir'}</button>}
+              <span className="grow">{nbInvites(r)}</span>
+              {r.peut_gerer && <button className="btn sec-large" title="Copier le lien d’invitation" onClick={() => copy(r)}>{copied === r.id ? 'Copié' : 'Lien'}</button>}
+              {r.peut_gerer && <button className="btn sec-large" onClick={() => nav(`/salons/${r.id}/modifier`)}>Modifier</button>}
+              {r.peut_gerer && (
+                <span className="plus-wrap">
+                  <button className="btn plus" aria-label={`Plus d’actions pour ${r.nom}`} aria-expanded={menu === r.id} onClick={() => setMenu(menu === r.id ? null : r.id)}>
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="#424242"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+                  </button>
+                  {menu === r.id && (
+                    <span className="plus-menu" role="menu">
+                      <button role="menuitem" onClick={() => { copy(r); setMenu(null); }}>{copied === r.id ? 'Lien copié' : 'Copier le lien d’invitation'}</button>
+                      <button role="menuitem" onClick={() => nav(`/salons/${r.id}/modifier`)}>Modifier le salon</button>
+                    </span>
+                  )}
+                </span>
+              )}
+              <button className={`btn ${r.statut === 'en_cours' ? 'vert' : r.peut_gerer ? 'primary' : 'dark'}`} onClick={() => ouvrir(r)}>{action(r)}</button>
             </div>
           </article>
         ))}
       </div>
+      {canCreate && (
+        <div className="barre-bas">
+          <Link to="/salons/nouveau" className="btn primary block grand"><Plus />Nouveau salon</Link>
+        </div>
+      )}
     </div>
   );
+}
+
+function Plus() {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>;
 }
