@@ -17,7 +17,7 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 - **Administrateur** : voit et gère tous les salons, les comptes et les paramètres.
 - **Invité externe** : pas de compte. Il reçoit par e-mail un lien et un code d'accès, puis attend en salle d'attente que l'organisateur l'admette.
 - Une réunion ne commence que lorsque l'organisateur (ou un administrateur) la démarre.
-- Les invités sont prévenus par e-mail, avec un fichier d'agenda, lors de la création, d'une modification de date, d'une annulation et par un rappel avant le début.
+- Les invités sont prévenus par e-mail, avec un fichier d'agenda, lors de la création, d'une modification de date, d'une annulation, par un rappel avant le début, et dès que l'organisateur démarre la réunion (e-mail « La réunion a commencé » avec le lien et le code d'accès ; pas envoyé à celui qui démarre).
 - Un **enregistrement** est téléchargeable par l'organisateur du salon et par les administrateurs pendant **7 jours**. Le fichier est ensuite supprimé du serveur. La durée se règle dans `config/meet.yaml` (section `enregistrements`), 7 jours au maximum.
 
 Ces règles sont appliquées par l'API, et pas seulement masquées dans l'interface. Les tests automatiques les vérifient (`backend/tests`).
@@ -369,7 +369,7 @@ En attendant, vous pouvez expédier avec l'adresse du compte existant. Les invit
 
 **Les invitations d'un salon ne sont pas arrivées**
 
-Les invitations partent une seule fois, à la création du salon (puis à chaque modification de date, à l'annulation et au rappel). Si l'envoi a échoué à ce moment-là, par exemple avant une correction de la section `smtp`, il n'est pas retenté automatiquement.
+Les invitations partent une seule fois, à la création du salon (puis à chaque modification de date, à l'annulation, au rappel et au démarrage de la réunion). Si l'envoi a échoué à ce moment-là, par exemple avant une correction de la section `smtp`, il n'est pas retenté automatiquement.
 
 1. Ouvrez le salon, puis **Modifier**. Le bloc « Notification par e-mail » indique « N invité(s) sur N prévenu(s) par e-mail ».
 2. Cliquez **Renvoyer les invitations**, réservé à l'organisateur du salon et aux administrateurs. Le résultat s'affiche en haut de la page.

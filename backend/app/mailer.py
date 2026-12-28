@@ -185,6 +185,16 @@ def build_room_email(room: Room, nom: str, kind: str, rappel_minutes: int | None
             code=room.code_acces, bouton=T.Bouton("Rejoindre la réunion", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
             raison="Vous recevez ce rappel parce que vous êtes invité(e) à cette réunion.",
             accent=T.VERT, couleur_sur_titre="#3F6B1F")
+    if kind == "demarrage":
+        return T.Email(
+            sujet=f"La réunion a commencé : {room.nom}", sur_titre="Réunion en cours",
+            titre="La réunion a commencé", salutation=T.salutation(nom),
+            intro=f"{orga} vient de démarrer la réunion « {room.nom} ». Vous pouvez la rejoindre dès maintenant.",
+            lignes=[("Réunion", room.nom), ("Organisateur", orga)] + desc,
+            code=room.code_acces, bouton=T.Bouton("Rejoindre maintenant", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
+            notes=["Avec un compte OpenDevOps Meet invité à cette réunion, vous entrez directement. "
+                   "Sans compte, saisissez le code d’accès : l’organisateur vous admet depuis la salle d’attente."],
+            raison=raison, accent=T.VERT, couleur_sur_titre="#3F6B1F")
     modif = kind == "modification"
     return T.Email(
         sujet=f"{'Réunion modifiée' if modif else 'Invitation'} : {room.nom}{quand_sujet}",

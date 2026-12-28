@@ -213,8 +213,10 @@ def _token_response(db: Session, room: Room, identity: str, name: str, admin: bo
 
 
 @router.post("/rooms/{room_id}/start")
-async def start_meeting(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Démarrer la réunion : organisateur du salon ou administrateur uniquement."""
+async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+                        db: Session = Depends(get_db)):
+    """Démarrer la réunion : organisateur du salon ou administrateur uniquement.
+    Les invités sont prévenus par e-mail que la réunion a commencé (sauf celui qui la démarre)."""
     room = load_room(db, room_id)
     if not can_manage(user, room):
         if can_see(user, room) or is_invited(user, room):
@@ -231,6 +233,9 @@ async def start_meeting(room_id: int, user: User = Depends(current_user), db: Se
         db.add(Meeting(room_id=room.id, demarre_par=user.id))
         log_event(db, "reunion", f"{user.nom} a démarré « {room.nom} »")
         db.commit()
+        prevenir = [i.id for i in room.invites if i.email.lower() != (user.email or "").lower()]
+        if prevenir:
+            tasks.add_task(notify_room, room.id, "demarrage", prevenir)
         if room.enregistrement_auto:
             try:
                 await start_for(db, room, user)

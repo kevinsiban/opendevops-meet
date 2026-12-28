@@ -12,7 +12,7 @@ log = logging.getLogger("meet.mail")
 
 def notify_room(room_id: int, kind: str, invite_ids: list[int] | None = None,
                 extra: list[tuple[str, str]] | None = None) -> None:
-    """kind : invitation | modification | annulation | rappel.
+    """kind : invitation | modification | annulation | rappel | demarrage.
     invite_ids : limiter aux invités indiqués ; extra : (email, nom) hors liste (ex. invités retirés)."""
     db = SessionLocal()
     try:
@@ -24,7 +24,7 @@ def notify_room(room_id: int, kind: str, invite_ids: list[int] | None = None,
         for inv in room.invites:
             if invite_ids is not None and inv.id not in invite_ids:
                 continue
-            if mailer.invitation(room, inv.email, inv.nom, kind):
+            if mailer.invitation(room, inv.email, inv.nom, kind) and kind in ("invitation", "modification"):
                 inv.notifie_at = utcnow()
         for email, nom in extra or []:
             mailer.invitation(room, email, nom, kind)

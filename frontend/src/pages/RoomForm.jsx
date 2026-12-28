@@ -209,7 +209,7 @@ export default function RoomForm({ adminBack = false }) {
               </p>
             )}
             <p className="small" style={{ margin: 0, lineHeight: 1.5, color: '#A3A098' }}>
-              Chaque invité reçoit l’objet, la date, l’heure, le lien et le code d’accès, avec un fichier d’agenda. Un nouvel e-mail part si la date change ou si la réunion est annulée, et un rappel avant le début.
+              Chaque invité reçoit l’objet, la date, l’heure, le lien et le code d’accès, avec un fichier d’agenda. Un nouvel e-mail part si la date change ou si la réunion est annulée, un rappel avant le début, et un e-mail « La réunion a commencé » dès que vous la démarrez.
             </p>
             {editing && saved?.invites?.length > 0 && (
               <button type="button" className="btn small" style={{ alignSelf: 'flex-start', background: '#24262B', borderColor: '#3A3C42', color: '#F1EFEA' }} onClick={resend}>

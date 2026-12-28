@@ -194,6 +194,22 @@ def test_nouvel_invite_seul_notifie(app_ctx):
     assert [message_from_bytes(p.read_bytes(), policy=policy.default)["To"] for p in new] == ["nouveau@exemple.ci"]
 
 
+def test_email_aux_invites_au_demarrage(app_ctx):
+    orga, tmp = app_ctx["client"]("orga"), app_ctx["tmp"]
+    room = new_room(orga)
+    debut = lambda: [x for x in mails(tmp) if x["Subject"].startswith("La réunion a commencé")]  # noqa: E731
+    assert debut() == []
+    assert orga.post(f"/api/rooms/{room['id']}/start").status_code == 200
+    m = debut()
+    assert sorted(x["To"] for x in m) == ["client@exemple.ci", "membre@opendevops-groupe.net"]
+    body = m[0].get_body(("plain",)).get_content()
+    assert room["code_acces"] in body and room["lien"] in body
+    assert not [p for p in m[0].iter_attachments() if p.get_content_type() == "text/calendar"]
+    # rejoindre une réunion déjà démarrée (ou la redémarrer en cours) ne renvoie rien
+    assert orga.post(f"/api/rooms/{room['id']}/start").status_code == 200
+    assert len(debut()) == 2
+
+
 def test_rappel_avant_reunion(app_ctx):
     from app.main import send_due_reminders
     orga, tmp = app_ctx["client"]("orga"), app_ctx["tmp"]
