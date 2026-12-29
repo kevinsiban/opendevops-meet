@@ -42,8 +42,8 @@ export default function History() {
           <label className="field">Période
             <select value={mois} onChange={(e) => setMois(e.target.value)}><option value="">Toutes</option>{months.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </label>
-          <label className="field">Salon
-            <select value={salon} onChange={(e) => setSalon(e.target.value)}><option value="">Tous les salons</option>{salons.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+          <label className="field">Salle de réunion
+            <select value={salon} onChange={(e) => setSalon(e.target.value)}><option value="">Toutes les salles de réunions</option>{salons.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
           </label>
           <a className="btn" href="/api/admin/history.csv">Exporter en CSV</a>
         </div>
@@ -52,7 +52,7 @@ export default function History() {
       <div className="row">
         <section className="card flush wide">
           <table className="t">
-            <thead><tr><th>Date</th><th>Salon</th><th>Durée</th><th>Présents</th><th>Enregistrement</th></tr></thead>
+            <thead><tr><th>Date</th><th>Salle de réunion</th><th>Durée</th><th>Présents</th><th>Enregistrement</th></tr></thead>
             <tbody>
               {rows.length === 0 && <tr><td colSpan={5} className="muted">Aucune réunion sur cette période.</td></tr>}
               {rows.map((r) => (

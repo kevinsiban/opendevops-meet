@@ -4,6 +4,7 @@ import { api, colorFor, fromLocalInput, initials, toLocalInput } from '../api.js
 import { useConfirm } from '../components/Dialog.jsx';
 import { RecordingLine } from '../components/Recording.jsx';
 import { useAuth } from '../auth.jsx';
+import { ChoixArrierePlan } from './ClasseForm.jsx';
 
 const TYPES = [
   ['permanent', 'Permanent', 'Toujours ouvert'],
@@ -33,6 +34,7 @@ export default function RoomForm({ adminBack = false }) {
   const [room, setRoom] = useState({
     nom: '', description: '', type: 'programme', debut: defaultStart(), duree_min: 60,
     salle_attente: true, micros_coupes: true, partage_ecran_tous: true, enregistrement_auto: false, max_participants: 20, invites: [],
+    arriere_plan: '',
   });
   const [saved, setSaved] = useState(null);
   const [recs, setRecs] = useState([]);
@@ -49,7 +51,7 @@ export default function RoomForm({ adminBack = false }) {
       api.get(`/api/rooms/${id}`).then((r) => {
         setSaved(r);
         api.get(`/api/rooms/${id}/recordings`).then(setRecs).catch(() => {});
-        setRoom({ ...r, debut: toLocalInput(r.debut) || defaultStart(), invites: r.invites.map((i) => ({ email: i.email, nom: i.nom })) });
+        setRoom({ ...r, arriere_plan: r.arriere_plan || '', debut: toLocalInput(r.debut) || defaultStart(), invites: r.invites.map((i) => ({ email: i.email, nom: i.nom })) });
       }).catch((e) => setErr(e.message));
     }
   }, [id, editing]);
@@ -71,8 +73,8 @@ export default function RoomForm({ adminBack = false }) {
     e.preventDefault();
     const n = room.invites.length;
     const ok = await confirm(editing
-      ? { titre: 'Enregistrer les modifications ?', message: n ? 'Si la date, l’heure ou la durée change, les invités recevront un e-mail de mise à jour. Les nouveaux invités recevront leur invitation.' : 'Les modifications seront appliquées au salon.', confirmer: 'Enregistrer' }
-      : { titre: `Créer le salon « ${room.nom || 'sans nom'} » ?`, message: n ? `${n} invité${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} une invitation par e-mail avec le lien et le code d’accès.` : 'Aucun invité pour l’instant : vous pourrez en ajouter plus tard.', confirmer: n ? 'Créer et notifier' : 'Créer le salon' });
+      ? { titre: 'Enregistrer les modifications ?', message: n ? 'Si la date, l’heure ou la durée change, les invités recevront un e-mail de mise à jour. Les nouveaux invités recevront leur invitation.' : 'Les modifications seront appliquées à la salle de réunion.', confirmer: 'Enregistrer' }
+      : { titre: `Créer la salle de réunion « ${room.nom || 'sans nom'} » ?`, message: n ? `${n} invité${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} une invitation par e-mail avec le lien et le code d’accès.` : 'Aucun invité pour l’instant : vous pourrez en ajouter plus tard.', confirmer: n ? 'Créer et notifier' : 'Créer la salle de réunion' });
     if (!ok) return;
     setErr(''); setBusy(true);
     const body = {
@@ -80,6 +82,7 @@ export default function RoomForm({ adminBack = false }) {
       salle_attente: room.salle_attente, micros_coupes: room.micros_coupes,
       partage_ecran_tous: room.partage_ecran_tous, enregistrement_auto: room.enregistrement_auto, max_participants: Number(room.max_participants),
       invites: room.invites, debut: room.type === 'programme' ? fromLocalInput(room.debut) : null,
+      arriere_plan: room.arriere_plan,
     };
     try {
       if (editing) await api.patch(`/api/rooms/${id}`, body);
@@ -92,7 +95,7 @@ export default function RoomForm({ adminBack = false }) {
     const ok = await confirm({
       titre: `Supprimer « ${room.nom} » ?`,
       message: room.invites.length ? 'Les invités d’une réunion à venir recevront un e-mail d’annulation. Cette action est définitive.' : 'Cette action est définitive.',
-      confirmer: 'Supprimer le salon', danger: true,
+      confirmer: 'Supprimer la salle de réunion', danger: true,
     });
     if (!ok) return;
     try { await api.del(`/api/rooms/${id}`); nav(back); } catch (ex) { setErr(ex.message); }
@@ -115,8 +118,8 @@ export default function RoomForm({ adminBack = false }) {
   return (
     <div className={adminBack ? '' : 'page'} style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div>
-        <Link to={back} className="small" style={{ fontWeight: 600, textDecoration: 'none' }}>← Salons</Link>
-        <h1 style={{ marginTop: 6 }}>{editing ? 'Modifier le salon' : 'Créer un salon'}</h1>
+        <Link to={back} className="small" style={{ fontWeight: 600, textDecoration: 'none' }}>← Salles de réunions</Link>
+        <h1 style={{ marginTop: 6 }}>{editing ? 'Modifier la salle de réunion' : 'Créer une salle de réunion'}</h1>
       </div>
       {err && <div className="error" role="alert">{err}</div>}
       {ok && <div className="notice" role="status">{ok}</div>}
@@ -124,14 +127,14 @@ export default function RoomForm({ adminBack = false }) {
         <div className="wide" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <section className="card">
             <h2>Informations</h2>
-            <label className="field">Nom du salon
+            <label className="field">Nom de la salle de réunion
               <input value={room.nom} onChange={(e) => set('nom', e.target.value)} required minLength={2} maxLength={160} />
             </label>
             <label className="field">Description
               <textarea value={room.description} onChange={(e) => set('description', e.target.value)} />
             </label>
             <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Type de salon</legend>
+              <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>Type de salle de réunion</legend>
               <div className="grid3">
                 {TYPES.map(([k, t, d]) => (
                   <label key={k} style={{ display: 'flex', gap: 10, padding: 12, borderRadius: 10, cursor: editing ? 'default' : 'pointer',
@@ -174,6 +177,7 @@ export default function RoomForm({ adminBack = false }) {
                 <span className="readonly">{saved?.code_acces || 'Généré à la création'}</span>
               </div>
             </div>
+            <div style={{ paddingTop: 12 }}><ChoixArrierePlan value={room.arriere_plan} onChange={(v) => set('arriere_plan', v)} /></div>
           </section>
         </div>
 
@@ -221,7 +225,7 @@ export default function RoomForm({ adminBack = false }) {
           <div style={{ display: 'flex', gap: 12 }}>
             <Link to={back} className="btn" style={{ flex: 1 }}>Annuler</Link>
             <button className="btn primary" style={{ flex: 2 }} disabled={busy}>
-              {editing ? 'Enregistrer' : room.invites.length ? 'Créer et notifier les invités' : 'Créer le salon'}
+              {editing ? 'Enregistrer' : room.invites.length ? 'Créer et notifier les invités' : 'Créer la salle de réunion'}
             </button>
           </div>
           {editing && recs.length > 0 && (
@@ -231,7 +235,7 @@ export default function RoomForm({ adminBack = false }) {
               <p className="help" style={{ margin: 0 }}>Chaque enregistrement reste téléchargeable 7 jours, puis il est supprimé du serveur.</p>
             </section>
           )}
-          {editing && <button type="button" className="btn danger" onClick={remove}>Supprimer le salon</button>}
+          {editing && <button type="button" className="btn danger" onClick={remove}>Supprimer la salle de réunion</button>}
         </div>
       </form>
     </div>

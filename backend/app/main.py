@@ -14,7 +14,7 @@ from .common import get_runtime
 from .config import get_settings
 from .db import Room, SessionLocal, init_db, utcnow
 from .notify import notify_room
-from .routes import admin, auth, files, guest, recordings, rooms, webhook
+from .routes import admin, arriere_plans, auth, classes, files, guest, recordings, rooms, webhook
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("meet")
@@ -80,6 +80,7 @@ async def _reminder_loop():
             await asyncio.to_thread(send_due_reminders)
             await asyncio.to_thread(recordings.purge_expired)
             await asyncio.to_thread(files.purge_files)
+            await asyncio.to_thread(classes.purge_supports_orphelins)
         except Exception:
             log.exception("Échec des tâches périodiques (rappels, purge des enregistrements)")
         await asyncio.sleep(60)
@@ -98,7 +99,8 @@ async def lifespan(app: FastAPI):
 def create_app(start_background: bool = True) -> FastAPI:
     app = FastAPI(title="OpenDevOps Meet", lifespan=lifespan if start_background else None,
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
-    for r in (auth.router, rooms.router, guest.router, recordings.router, files.router, admin.router, webhook.router):
+    for r in (auth.router, rooms.router, guest.router, recordings.router, files.router, admin.router, webhook.router,
+              classes.router, arriere_plans.router):
         app.include_router(r)
 
     @app.get("/api/health")

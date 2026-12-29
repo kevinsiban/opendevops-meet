@@ -5,7 +5,7 @@ import { useAuth } from '../auth.jsx';
 import { Marque } from '../components/Layout.jsx';
 
 const POINTS = [
-  { titre: 'Salons permanents ou programmés', texte: 'Invitation, rappel et fichier d’agenda envoyés aux participants.', court: 'Invitation, rappel et agenda envoyés.',
+  { titre: 'Salles de réunions permanentes ou programmées', texte: 'Invitation, rappel et fichier d’agenda envoyés aux participants.', court: 'Invitation, rappel et agenda envoyés.',
     icone: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></> },
   { titre: 'Invités extérieurs par lien', texte: 'Sans compte, avec un code d’accès et une salle d’attente.', court: 'Code d’accès et salle d’attente.',
     icone: <><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></> },

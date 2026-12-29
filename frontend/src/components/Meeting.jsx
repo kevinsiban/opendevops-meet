@@ -1,14 +1,16 @@
 import '@livekit/components-styles';
 import {
-  LiveKitRoom, useIsRecording, useLocalParticipantPermissions, useMediaDevices, useParticipantAttributes, useParticipants,
-  usePersistentUserChoices, usePreviewTracks, useRoomContext, useTrackToggle,
+  LiveKitRoom, useIsRecording, useLocalParticipant, useLocalParticipantPermissions, useMediaDevices, useParticipantAttributes,
+  useParticipants, usePersistentUserChoices, usePreviewTracks, useRoomContext, useTrackToggle,
 } from '@livekit/components-react';
 import { DisconnectReason, Track } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmt } from '../api.js';
 import { Chat, Conference, HandIcon, MeetingContext, useDessin, useMainLevee } from './Conference.jsx';
 import { useConfirm } from './Dialog.jsx';
+import { ChoixEffet, EffetCamera } from './Effets.jsx';
 import { Marque } from './Layout.jsx';
+import { useAppliquer } from '../effets.js';
 
 // Écran « avant d'entrer » : aperçu de la caméra, micro et caméra, choix des appareils.
 export function useAppareils({ micOff = false } = {}) {
@@ -63,9 +65,12 @@ function ListeAppareils({ kind, label, value, onChange }) {
   );
 }
 
-export function Apercu({ app, nom }) {
+export function Apercu({ app, nom, effet }) {
   const ref = useRef(null);
   const [reglages, setReglages] = useState(false);
+  const [effets, setEffets] = useState(false);
+  const erreurEffet = useAppliquer(effet && app.videoEnabled ? app.video : null, effet?.valeur || '', effet?.opts || []);
+  const nomEffet = effet ? (effet.opts.find((o) => o.valeur === effet.valeur)?.nom || 'Aucun effet') : '';
   useEffect(() => {
     const el = ref.current;
     if (app.video && el) { app.video.attach(el); return () => { app.video.detach(el); }; }
@@ -97,6 +102,15 @@ export function Apercu({ app, nom }) {
         <ListeAppareils kind="videoinput" label="Caméra" value={app.videoDeviceId} onChange={app.choisirCamera} />
         <ListeAppareils kind="audiooutput" label="Haut-parleur" value={app.sortie} onChange={app.choisirSortie} />
       </div>
+      {effet && (
+        <>
+          <button type="button" className="lien-effets" aria-expanded={effets} onClick={() => setEffets((v) => !v)}>
+            Effet de caméra : {effet.possible === false ? 'indisponible' : nomEffet}
+          </button>
+          {effets && <ChoixEffet effet={effet} />}
+          {erreurEffet && <div className="error small" role="alert">{erreurEffet}</div>}
+        </>
+      )}
     </section>
   );
 }
@@ -121,7 +135,7 @@ function ParticipantRow({ p, act }) {
   const nom = p.name || p.identity;
   // 3 = partage d'écran dans la liste des sources autorisées par LiveKit
   const sources = p.permissions?.canPublishSources || [];
-  const canShare = sources.length === 0 || sources.includes(3); // liste vide : toutes les sources permises
+  const canShare = p.permissions?.canPublish !== false && (sources.length === 0 || sources.includes(3)); // liste vide : toutes les sources permises
   return (
     <div className={`item ${raised ? 'raised' : ''}`}>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -217,20 +231,167 @@ function ListeParticipants({ roomId, manage }) {
   );
 }
 
-function Panneau({ roomId, manage, onglet, setOnglet, waiting, setWaiting, onUnread, onFermer }) {
+function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaiting, onUnread, onFermer }) {
   const participants = useParticipants();
+  const mains = participants.filter((p) => p.attributes?.main).length;
+  const cours = manage && classe;
   return (
     <aside className="meeting-panel" aria-label="Discussion et participants">
       <div className="panneau-onglets" role="tablist">
+        {cours && <button role="tab" aria-selected={onglet === 'mains'} onClick={() => setOnglet('mains')}>Mains · {mains}</button>}
         <button role="tab" aria-selected={onglet === 'discussion'} onClick={() => setOnglet('discussion')}>Discussion</button>
         <button role="tab" aria-selected={onglet === 'participants'} onClick={() => setOnglet('participants')}>Participants · {participants.length}</button>
-        {manage && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
+        {cours && <button role="tab" aria-selected={onglet === 'presence'} onClick={() => setOnglet('presence')}>Présents</button>}
+        {manage && !classe && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
         <button className="panneau-fermer" aria-label="Fermer le panneau" onClick={onFermer}>×</button>
       </div>
       <Chat visible={onglet === 'discussion'} onUnread={onUnread} />
       {onglet === 'participants' && <ListeParticipants roomId={roomId} manage={manage} />}
-      {manage && onglet === 'attente' && <ListeAttente roomId={roomId} waiting={waiting} setWaiting={setWaiting} />}
+      {cours && onglet === 'mains' && <MainsLevees roomId={roomId} />}
+      {cours && onglet === 'presence' && <PresenceDirecte roomId={roomId} classeId={classe.id} />}
+      {manage && !classe && onglet === 'attente' && <ListeAttente roomId={roomId} waiting={waiting} setWaiting={setWaiting} />}
     </aside>
+  );
+}
+
+// --- Mode cours (séances de classe) -------------------------------------------------------------
+
+// Droits de publication du participant local : en mode cours, un apprenant ne publie qu'avec la parole
+function useParoleLocale() {
+  const perms = useLocalParticipantPermissions();
+  const sources = perms?.canPublishSources || [];
+  const peut = perms ? perms.canPublish !== false : true;
+  const autorise = (s) => peut && (sources.length === 0 || sources.includes(s));
+  return { peut, camera: autorise(1), micro: autorise(2) };
+}
+
+// Quand le formateur donne la parole, le micro (et la caméra) s'activent d'eux-mêmes
+function ParoleAuto() {
+  const { localParticipant } = useLocalParticipant();
+  const { attributes } = useParticipantAttributes({ participant: localParticipant });
+  const parole = useParoleLocale();
+  const deja = useRef('');
+  useEffect(() => {
+    const p = attributes?.parole || '';
+    if (p && p !== deja.current && parole.micro) {
+      deja.current = p;
+      localParticipant.setMicrophoneEnabled(true).catch(() => {});
+      if (p === 'micro-camera' && parole.camera) localParticipant.setCameraEnabled(true).catch(() => {});
+    }
+    if (!p) deja.current = '';
+  }, [attributes?.parole, parole.micro, parole.camera, localParticipant]);
+  return null;
+}
+
+function useModeration(roomId) {
+  const [msg, setMsg] = useState('');
+  const act = async (identity, action) => {
+    try { await api.post(`/api/rooms/${roomId}/participants/${encodeURIComponent(identity)}/${action}`); setMsg(''); } catch (e) { setMsg(e.message); }
+  };
+  return { act, msg };
+}
+
+function MainsLevees({ roomId }) {
+  const participants = useParticipants();
+  const { act, msg } = useModeration(roomId);
+  const mains = participants.filter((p) => p.attributes?.main && !p.isLocal)
+    .sort((a, b) => Number(a.attributes.main) - Number(b.attributes.main));
+  return (
+    <div className="panneau-liste" role="tabpanel" aria-label="Mains levées">
+      <p className="muted small" style={{ margin: 0 }}>Dans l’ordre où les mains ont été levées</p>
+      {msg && <p className="small" style={{ margin: 0, color: '#FF8A80' }}>{msg}</p>}
+      {mains.length === 0 && <p className="muted small">Aucune main levée.</p>}
+      {mains.map((p, i) => (
+        <div key={p.identity} className="main-carte">
+          <div className="main-tete"><b>{i + 1}. {p.name || p.identity}</b><span className="muted small">{fmt.ecoule(new Date(Number(p.attributes.main)).toISOString())}</span></div>
+          <div className="main-actions">
+            <button className="btn small primary" onClick={() => act(p.identity, 'donner-parole')}>Donner la parole</button>
+            <button className="btn small" onClick={() => act(p.identity, 'donner-micro')}>Micro seul</button>
+            <button className="btn small" onClick={() => act(p.identity, 'baisser-main')}>Baisser la main</button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PresenceDirecte({ roomId, classeId }) {
+  const [p, setP] = useState(null);
+  useEffect(() => {
+    let stop = false;
+    const tick = () => api.get(`/api/classes/${classeId}/seances/${roomId}/presence-direct`).then((d) => !stop && setP(d)).catch(() => {});
+    tick();
+    const t = setInterval(tick, 10000);
+    return () => { stop = true; clearInterval(t); };
+  }, [roomId, classeId]);
+  if (!p) return <div className="panneau-liste"><div className="spinner" /></div>;
+  const absents = p.apprenants.filter((a) => !a.connecte);
+  return (
+    <div className="panneau-liste" role="tabpanel" aria-label="Émargement en direct">
+      <div className="item"><span>Apprenants connectés</span><b>{p.connectes} / {p.total}</b></div>
+      {absents.length > 0 && <p className="small" style={{ margin: 0 }}>Absents à ce stade : {absents.map((a) => a.nom).join(', ')}</p>}
+      <p className="muted small" style={{ margin: 0 }}>La présence finale est calculée en fin de séance (présent à partir de {p.seuil} % de la durée, reconnexions cumulées).</p>
+    </div>
+  );
+}
+
+// Bandeau « X a la parole » : visible de tous en mode cours ; le formateur peut couper ou reprendre
+function BandeauParole({ roomId, manage }) {
+  const participants = useParticipants();
+  const { act, msg } = useModeration(roomId);
+  const parlent = participants.filter((p) => p.attributes?.parole);
+  if (!parlent.length) return null;
+  return (
+    <div className="parole-bandeau" role="status">
+      {parlent.map((p) => (
+        <div key={p.identity} className="parole-ligne">
+          <span><b>{p.isLocal ? 'Vous avez la parole' : `${p.name || p.identity} a la parole`}</b>
+            <span className="muted small"> · {p.attributes.parole === 'micro' ? 'micro' : 'micro et caméra'}</span></span>
+          {manage && !p.isLocal && (
+            <span className="acts">
+              <button className="btn small" onClick={() => act(p.identity, 'couper-micro')}>Couper son micro</button>
+              <button className="btn small primary" onClick={() => act(p.identity, 'reprendre-parole')}>Reprendre la parole</button>
+            </span>
+          )}
+        </div>
+      ))}
+      {msg && <span className="small" style={{ color: '#FF8A80' }}>{msg}</span>}
+    </div>
+  );
+}
+
+function BoutonModeCours({ roomId, actif, setActif }) {
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const basculer = async () => {
+    const ok = await confirm(actif
+      ? { titre: 'Couper le mode cours ?', message: 'Tous les apprenants pourront activer leur micro et leur caméra sans attendre la parole.', confirmer: 'Couper le mode cours' }
+      : { titre: 'Activer le mode cours ?', message: 'Les apprenants ne publient plus leur micro ni leur caméra. Ils lèvent la main, et vous leur donnez la parole.', confirmer: 'Activer le mode cours' });
+    if (!ok) return;
+    setBusy(true);
+    try { setActif((await api.post(`/api/rooms/${roomId}/mode-cours`, { actif: !actif })).mode_cours); } catch { /* état inchangé */ }
+    setBusy(false);
+  };
+  return <button className={`btn pilule ${actif ? 'mode-cours-on' : ''}`} disabled={busy} onClick={basculer} aria-pressed={actif}>Mode cours : {actif ? 'activé' : 'coupé'}</button>;
+}
+
+function MenuEffets({ effet }) {
+  const [ouvert, setOuvert] = useState(false);
+  const parole = useParoleLocale();
+  if (!effet || !parole.camera) return null;
+  return (
+    <span className="effets-wrap">
+      <Rond label="Effets de caméra" actif={ouvert} onClick={() => setOuvert((v) => !v)}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="9" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /><path d="M2 4l3 3M22 4l-3 3" /></svg>
+      </Rond>
+      {ouvert && (
+        <span className="plus-menu sombre effets-menu" role="dialog" aria-label="Effets de caméra">
+          <b className="effets-titre">Effets de caméra</b>
+          <ChoixEffet effet={effet} sombre />
+          <span className="muted small">Les autres participants et l’enregistrement voient l’image avec l’effet.</span>
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -283,6 +444,10 @@ function Rond({ label, actif, coupe, onClick, d, barre, badge, children, disable
 
 function BascMedia({ source, label, d }) {
   const { buttonProps, enabled } = useTrackToggle({ source });
+  const parole = useParoleLocale();
+  if (!(source === Track.Source.Camera ? parole.camera : parole.micro)) {
+    return <Rond label="Mode cours : le formateur vous donnera la parole" coupe d={d} barre disabled />;
+  }
   return (
     <Rond label={enabled ? `Couper ${label}` : `Activer ${label}`} coupe={!enabled} d={d} barre={!enabled}
       onClick={buttonProps.onClick} disabled={buttonProps.disabled} />
@@ -293,11 +458,11 @@ function BoutonEcran() {
   const { buttonProps, enabled } = useTrackToggle({ source: Track.Source.ScreenShare, captureOptions: { audio: true, selfBrowserSurface: 'include' } });
   const perms = useLocalParticipantPermissions();
   const sources = perms?.canPublishSources || [];
-  if (sources.length && !sources.includes(3)) return null;
+  if (perms?.canPublish === false || (sources.length && !sources.includes(3))) return null;
   return <Rond label={enabled ? 'Arrêter le partage d’écran' : 'Partager l’écran'} actif={enabled} d={P.ecran} onClick={buttonProps.onClick} disabled={buttonProps.disabled} />;
 }
 
-function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer }) {
+function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, effet, classe, modeCours, setModeCours }) {
   const participants = useParticipants();
   const main = useMainLevee();
   const dessin = useDessin();
@@ -310,6 +475,7 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer }
       <div className="ctrl-centre">
         <BascMedia source={Track.Source.Microphone} label="le micro" d={P.micro} />
         <BascMedia source={Track.Source.Camera} label="la caméra" d={P.camera} />
+        <MenuEffets effet={effet} />
         <span className="ctrl-large"><BoutonEcran /></span>
         <span className="ctrl-large"><Rond label={main.raised ? 'Baisser la main' : 'Lever la main'} actif={main.raised} onClick={main.toggle}><HandIcon size={22} /></Rond></span>
         {dessin.visible && <span className="ctrl-large"><Rond label={dessin.drawMode ? 'Terminer le dessin' : 'Dessiner sur le partage'} actif={dessin.drawMode} d={P.dessin} onClick={dessin.toggle} /></span>}
@@ -335,6 +501,7 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer }
       </div>
       <div className="ctrl-droite">
         {rec.err && <span className="small" style={{ color: '#FF8A80' }}>{rec.err}</span>}
+        {manage && classe && <BoutonModeCours roomId={roomId} actif={modeCours} setActif={setModeCours} />}
         {manage && <button className="btn pilule" disabled={rec.busy} onClick={rec.toggle}>{rec.isRecording ? 'Arrêter l’enregistrement' : 'Enregistrer'}</button>}
         <button className="btn pilule" onClick={quitter}>Quitter</button>
         {manage && <button className="btn pilule rouge" onClick={terminer}><span className="txt-long">Terminer pour tous</span><span className="txt-court">Terminer</span></button>}
@@ -343,13 +510,14 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer }
   );
 }
 
-function Entete({ title, badge, depuis, manage, waiting, ouvrirAttente }) {
+function Entete({ title, badge, depuis, manage, waiting, ouvrirAttente, modeCours }) {
   const isRecording = useIsRecording();
   return (
     <div className="meeting-bar">
       <b className="titre">{title}</b>
       <Chrono depuis={depuis} />
       {isRecording && <span className="badge rec" title="Cette réunion est enregistrée"><span className="txt-long">Enregistrement en cours</span><span className="txt-court">Enregistré</span></span>}
+      {modeCours && <span className="badge mode-cours" title="Seuls les formateurs publient ; levez la main pour demander la parole">Mode cours</span>}
       {badge && <span className="role-badge">{badge}</span>}
       {manage && waiting.length > 0 && (
         <button className="pilule-attente" onClick={ouvrirAttente}>
@@ -374,15 +542,19 @@ function Suivi({ stats }) {
 }
 
 // Réunion en cours
-export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, badge, depuis, connecter = true }) {
+export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, badge, depuis, connecter = true, effet }) {
   const [drawMode, setDrawMode] = useState(false);
+  const classe = conn.salon?.classe || null;
+  const [modeCours, setModeCours] = useState(Boolean(conn.salon?.mode_cours));
+  // apprenant en mode cours : il entre sans publier (le formateur lui donnera la parole)
+  const sansPublier = Boolean(conn.salon?.mode_cours) && !manage;
   const [onglet, setOnglet] = useState(null);
   const [nonLus, setNonLus] = useState(0);
   const debut = useMemo(() => (depuis ? new Date(depuis).getTime() : Date.now()), [depuis]);
   const arrivee = useRef(Date.now());
   const stats = useRef({ vus: new Set(), fichiers: 0, presents: 0, enregistrement: false });
   const parMoi = useRef(false);
-  const [waiting, setWaiting] = useAttente(roomId, manage);
+  const [waiting, setWaiting] = useAttente(roomId, manage && !classe);
   const confirm = useConfirm();
   const resume = (raison) => ({
     raison, duree_min: Math.round((Date.now() - debut) / 60000), presence_min: Math.round((Date.now() - arrivee.current) / 60000),
@@ -408,8 +580,8 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
       serverUrl={conn.url}
       token={conn.token}
       connect={connecter}
-      video={choices.videoEnabled ? { deviceId: choices.videoDeviceId || undefined } : false}
-      audio={choices.audioEnabled ? { deviceId: choices.audioDeviceId || undefined } : false}
+      video={choices.videoEnabled && !sansPublier ? { deviceId: choices.videoDeviceId || undefined } : false}
+      audio={choices.audioEnabled && !sansPublier ? { deviceId: choices.audioDeviceId || undefined } : false}
       options={choices.sortie ? { audioOutput: { deviceId: choices.sortie } } : undefined}
       onDisconnected={(reason) => {
         if (parMoi.current) return;
@@ -421,17 +593,20 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
     >
       <MeetingContext.Provider value={{ token: conn.token, drawMode, setDrawMode, stats }}>
         <Suivi stats={stats} />
-        <Entete title={title} badge={badge} depuis={debut} manage={manage} waiting={waiting} ouvrirAttente={() => setOnglet('attente')} />
+        {effet && <EffetCamera effet={effet} />}
+        {classe && !manage && <ParoleAuto />}
+        <Entete title={title} badge={badge} depuis={debut} manage={manage} waiting={waiting} ouvrirAttente={() => setOnglet('attente')} modeCours={classe && modeCours} />
+        {classe && <BandeauParole roomId={roomId} manage={manage} />}
         <div className="meeting-body">
           <div className="meeting-stage"><Conference /></div>
           <div className={`panneau-wrap ${onglet ? 'ouvert' : ''}`}>
-            <Panneau roomId={roomId} manage={manage} onglet={onglet || 'cache'} setOnglet={setOnglet} waiting={waiting} setWaiting={setWaiting}
+            <Panneau roomId={roomId} manage={manage} classe={classe} onglet={onglet || 'cache'} setOnglet={setOnglet} waiting={waiting} setWaiting={setWaiting}
               onUnread={setNonLus} onFermer={() => setOnglet(null)} />
           </div>
         </div>
         <QuitterContexte>{(room) => (
           <Commandes roomId={roomId} manage={manage} onglet={onglet} ouvrir={ouvrir} nonLus={nonLus}
-            quitter={() => quitter(room)} terminer={terminer} />
+            quitter={() => quitter(room)} terminer={terminer} effet={effet} classe={classe} modeCours={modeCours} setModeCours={setModeCours} />
         )}</QuitterContexte>
       </MeetingContext.Provider>
     </LiveKitRoom>

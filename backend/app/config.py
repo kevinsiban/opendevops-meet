@@ -30,6 +30,11 @@ class Defaults:
     duree_max_heures: int = 4
     salle_attente_obligatoire: bool = True
     rappel_minutes: int = 15
+    # Effets de caméra (traités dans le navigateur de chaque participant)
+    effets_flou: bool = True
+    effets_catalogue: bool = True
+    effets_image_perso: bool = True
+    flou_externes_defaut: bool = False
 
 
 MAX_RETENTION_DAYS = 7

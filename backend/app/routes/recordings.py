@@ -17,7 +17,7 @@ from ..common import active_meeting, iso
 from ..config import get_settings
 from ..db import Recording, Room, SessionLocal, User, get_db, log_event, utcnow
 from ..livekit_client import get_livekit
-from ..security import can_manage, current_user
+from ..security import can_manage, current_user, learner_of
 
 router = APIRouter(prefix="/api", tags=["enregistrements"])
 log = logging.getLogger("meet.recordings")
@@ -37,7 +37,7 @@ def active_recording(db: Session, room: Room) -> Recording | None:
 def _managed(db: Session, room_id: int, user: User) -> Room:
     room = db.get(Room, room_id)
     if not room or room.annule or not can_manage(user, room):
-        raise HTTPException(404, "Salon introuvable.")
+        raise HTTPException(404, "Salle de réunion introuvable.")
     return room
 
 
@@ -89,10 +89,18 @@ def list_for_room(room_id: int, user: User = Depends(current_user), db: Session 
 
 @router.get("/recordings/{rec_id}/download")
 def download(rec_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Téléchargement réservé à l'organisateur du salon et aux administrateurs."""
+    """Téléchargement réservé à l'organisateur de la salle de réunion et aux administrateurs ;
+    pour une séance de classe, aussi aux apprenants inscrits (même durée de conservation)."""
     rec = db.get(Recording, rec_id)
-    if not rec or not can_manage(user, rec.room):
+    if not rec:
         raise HTTPException(404, "Enregistrement introuvable.")
+    apprenant = rec.room.classe_id is not None and rec.room.classe is not None and learner_of(user, rec.room.classe)
+    if not (can_manage(user, rec.room) or apprenant):
+        raise HTTPException(404, "Enregistrement introuvable.")
+    return send_recording(rec)
+
+
+def send_recording(rec: Recording) -> FileResponse:
     if rec.statut == "expire" or (rec.expire_at and rec.expire_at <= utcnow()):
         raise HTTPException(410, "Cet enregistrement a dépassé sa durée de conservation et a été supprimé.")
     if rec.statut != "termine" or not rec.fichier:

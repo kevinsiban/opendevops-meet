@@ -4,9 +4,10 @@ import { useAuth } from '../auth.jsx';
 import { useConfirm } from '../components/Dialog.jsx';
 
 const ROLES = [
-  ['membre', 'Membre', 'Rejoint les réunions auxquelles il est invité ; ne crée pas de salon'],
-  ['organisateur', 'Organisateur', 'Crée ses salons, démarre ses réunions et invite ; ne voit que ses propres salons'],
-  ['admin', 'Administrateur', 'Voit et gère tous les salons, les comptes et les paramètres'],
+  ['membre', 'Membre', 'Rejoint les réunions auxquelles il est invité ; ne crée pas de salle de réunion'],
+  ['organisateur', 'Organisateur', 'Crée ses salles de réunions, démarre ses réunions et invite ; ne voit que ses propres salles de réunions'],
+  ['formateur', 'Formateur', 'Crée ses classes virtuelles, anime les séances et suit l’assiduité de ses apprenants'],
+  ['admin', 'Administrateur', 'Voit et gère toutes les salles de réunions, les comptes et les paramètres'],
 ];
 const STATUT = { actif: ['Actif', '#2F6A17'], invitation: ['Invitation envoyée', '#8A3707'], desactive: ['Désactivé', '#616161'] };
 const EMPTY = { nom: '', identifiant: '', email: '', role: 'membre' };
@@ -83,7 +84,7 @@ export default function Users() {
                       onChange={(e) => { const a = e.target.value; e.target.value = '';
                         if (a === 'role') setEdit(u.id);
                         if (a === 'lien') resend(u);
-                        if (a === 'off') confirm({ titre: `Désactiver le compte de ${u.nom} ?`, message: 'La personne ne pourra plus se connecter. Ses salons et l’historique sont conservés ; vous pourrez réactiver le compte plus tard.', confirmer: 'Désactiver', danger: true })
+                        if (a === 'off') confirm({ titre: `Désactiver le compte de ${u.nom} ?`, message: 'La personne ne pourra plus se connecter. Ses salles de réunions et l’historique sont conservés ; vous pourrez réactiver le compte plus tard.', confirmer: 'Désactiver', danger: true })
                           .then((ok) => ok && patch(u, { actif: false }, 'Compte désactivé.'));
                         if (a === 'on') confirm({ titre: `Réactiver le compte de ${u.nom} ?`, message: 'La personne pourra de nouveau se connecter avec son mot de passe.', confirmer: 'Réactiver' })
                           .then((ok) => ok && patch(u, { actif: true }, 'Compte réactivé.')); }}>

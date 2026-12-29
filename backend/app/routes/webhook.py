@@ -1,4 +1,4 @@
-"""Événements envoyés par LiveKit : présence des participants et fin des salons."""
+"""Événements envoyés par LiveKit : présence des participants et fin des salles de réunions."""
 
 from __future__ import annotations
 

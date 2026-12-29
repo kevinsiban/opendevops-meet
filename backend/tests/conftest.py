@@ -43,6 +43,9 @@ class FakeLiveKit:
     async def set_screen_share(self, room, identity, allow):
         self.muted.append(f"ecran:{identity}:{allow}")
 
+    async def set_publish(self, room, identity, sources, attributes=None):
+        self.muted.append(f"publier:{identity}:{','.join(sources) if sources else '-'}:{(attributes or {}).get('parole', '')}")
+
     async def lower_hand(self, room, identity):
         self.muted.append(f"main:{identity}")
 
@@ -92,6 +95,8 @@ def app_ctx(env):
         "orga2": User(identifiant="orga2", nom="Jean Orga2", email="orga2@opendevops-groupe.net", role="organisateur", password_hash=pw),
         "membre": User(identifiant="membre", nom="Moussa Membre", email="membre@opendevops-groupe.net", role="membre", password_hash=pw),
         "autre": User(identifiant="autre", nom="Awa Autre", email="autre@opendevops-groupe.net", role="membre", password_hash=pw),
+        "formateur": User(identifiant="formateur", nom="Fatou Formatrice", email="formateur@opendevops-groupe.net", role="formateur", password_hash=pw),
+        "formateur2": User(identifiant="formateur2", nom="Yao Formateur", email="formateur2@opendevops-groupe.net", role="formateur", password_hash=pw),
     }
     db.add_all(users.values())
     db.commit()

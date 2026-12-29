@@ -60,6 +60,10 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
         "invites_initiales": [initials(i.nom or i.email) for i in room.invites[:4]],
         "peut_gerer": manage,
         "enregistrement_en_cours": _recording_active(db, room),
+        "arriere_plan": room.arriere_plan or "",
+        "mode_cours": bool(room.mode_cours),
+        "classe": ({"id": room.classe.id, "nom": room.classe.nom, "numero": seance_numero(room)}
+                   if room.classe_id and room.classe else None),
     }
     if manage or full:
         out.update({
@@ -73,6 +77,15 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
     return out
 
 
+def seance_numero(room: Room) -> int | None:
+    """Numéro d'une séance dans sa classe (ordre chronologique, séances annulées exclues)."""
+    if not room.classe:
+        return None
+    actives = [r for r in room.classe.seances if not r.annule]
+    actives.sort(key=lambda r: (r.debut is None, r.debut, r.id))
+    return next((i + 1 for i, r in enumerate(actives) if r.id == room.id), None)
+
+
 def _recording_active(db: Session, room: Room) -> bool:
     from .db import Recording
     return db.scalar(select(Recording.id).where(Recording.room_id == room.id, Recording.statut == "en_cours")) is not None
@@ -83,6 +96,10 @@ def initials(text: str) -> str:
     return "".join(p[0] for p in parts[:2]).upper() or "?"
 
 
+def _bool(v) -> bool:
+    return str(v).lower() in ("1", "true", "oui")
+
+
 # Réglages modifiables par l'administrateur (valeurs par défaut : meet.yaml)
 SETTING_KEYS = {
     "max_participants_par_salon": int,
@@ -90,6 +107,10 @@ SETTING_KEYS = {
     "duree_max_heures": int,
     "salle_attente_obligatoire": lambda v: str(v).lower() in ("1", "true", "oui"),
     "rappel_minutes": int,
+    "effets_flou": _bool,
+    "effets_catalogue": _bool,
+    "effets_image_perso": _bool,
+    "flou_externes_defaut": _bool,
 }
 
 

@@ -34,7 +34,18 @@ export const api = {
   patch: (p, b) => request('PATCH', p, b),
   put: (p, b) => request('PUT', p, b),
   del: (p) => request('DELETE', p),
+  // envoi de fichier (multipart) : formulaire déjà rempli
+  upload: async (p, form) => {
+    const res = await fetch(p, { method: 'POST', credentials: 'same-origin', body: form });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new ApiError(res.status, (data && typeof data.detail === 'string' && data.detail) || 'Envoi impossible.');
+    return data;
+  },
 };
+
+export const taille = (o) => (o == null ? '' : o < 1024 * 1024 ? `${Math.max(1, Math.round(o / 1024))} Ko`
+  : o < 1024 ** 3 ? `${(o / 1024 / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`
+    : `${(o / 1024 ** 3).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`);
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const SHORT = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -75,7 +86,7 @@ export const fmt = {
   },
 };
 
-export const ROLE_LABEL = { membre: 'Membre', organisateur: 'Organisateur', admin: 'Administrateur' };
+export const ROLE_LABEL = { membre: 'Membre', organisateur: 'Organisateur', formateur: 'Formateur', admin: 'Administrateur' };
 
 export function initials(text = '') {
   return text.replace(/[.@]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';

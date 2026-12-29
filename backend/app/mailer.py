@@ -109,7 +109,7 @@ def send_safe(*args, **kwargs) -> bool:
     try:
         _send(*args, **kwargs)
         return True
-    except Exception:  # un e-mail en échec ne doit pas bloquer la création d'un salon
+    except Exception:  # un e-mail en échec ne doit pas bloquer la création d'une salle de réunion
         log.exception("Échec d'envoi d'e-mail")
         return False
 
@@ -149,7 +149,7 @@ def _quand(room: Room) -> list[tuple[str, str]]:
         return [("Date", jour_fr(room.debut)), ("Heure", heures_fr(room))]
     if room.type == "immediat":
         return [("Type", "Réunion immédiate")]
-    return [("Type", "Salon permanent")]
+    return [("Type", "Salle de réunion permanente")]
 
 
 def build_room_email(room: Room, nom: str, kind: str, rappel_minutes: int | None = None) -> T.Email:
@@ -225,12 +225,92 @@ def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
     return send_email(to, m, ics)
 
 
+# --- Classes virtuelles -------------------------------------------------------------
+
+def lien_apprenant(a) -> str:
+    """Compte Meet : la fiche de la classe ; externe : son lien personnel (sans code ni salle d'attente)."""
+    s = get_settings()
+    return s.link(f"/classes/{a.classe_id}") if a.user_id else s.link("/c/" + a.token)
+
+
+def _seance_libelle(room: Room) -> str:
+    from .common import seance_numero
+    n = seance_numero(room)
+    return f"Séance {n}" + (f" · {room.description}" if room.description else "") if n else (room.description or room.nom)
+
+
+def build_seance_email(room: Room, a, kind: str) -> T.Email:
+    classe = room.classe
+    lien = lien_apprenant(a)
+    formateur = classe.owner.nom
+    libelle = _seance_libelle(room)
+    raison = f"Vous recevez cet e-mail parce que vous êtes inscrit(e) à la classe « {classe.nom} »."
+    perso = [] if a.user_id else ["Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas."]
+    if kind == "demarrage":
+        return T.Email(
+            sujet=f"La séance a commencé : {classe.nom}", sur_titre="Séance en cours", titre="La séance a commencé",
+            salutation=T.salutation(a.nom),
+            intro=f"{formateur} vient de démarrer la séance « {libelle} ». Vous pouvez la rejoindre dès maintenant.",
+            lignes=[("Classe", classe.nom), ("Séance", libelle)],
+            bouton=T.Bouton("Rejoindre la séance", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
+            notes=perso, raison=raison, accent=T.VERT, couleur_sur_titre="#3F6B1F")
+    if kind == "annulation":
+        return T.Email(
+            sujet=f"Séance annulée : {classe.nom}", sur_titre="Séance annulée", titre=libelle,
+            salutation=T.salutation(a.nom), intro="Cette séance de la classe est annulée.",
+            lignes=[("Classe", classe.nom)] + ([("Date prévue", f"{jour_fr(room.debut)} · {heures_fr(room)}")] if room.debut else []),
+            raison=raison, accent=T.ROUGE, couleur_sur_titre=T.ROUGE)
+    titre = "Votre séance commence bientôt" if kind == "rappel" else libelle
+    return T.Email(
+        sujet=(f"Rappel : {classe.nom}, {libelle}" if kind == "rappel" else f"Séance modifiée : {classe.nom}"),
+        sur_titre="Rappel" if kind == "rappel" else "Séance modifiée", titre=titre, salutation=T.salutation(a.nom),
+        intro=f"Séance « {libelle} » de la classe « {classe.nom} ».",
+        lignes=_quand(room) + [("Formateur", formateur)],
+        bouton=T.Bouton("Rejoindre la séance", lien), lien_secours=lien,
+        notes=["Le bouton s’active quand le formateur démarre la séance."] + perso, raison=raison)
+
+
+def seance(room: Room, a, kind: str) -> bool:
+    try:
+        m = build_seance_email(room, a, kind)
+    except Exception:
+        log.exception("Échec de préparation de l'e-mail de séance « %s » pour %s", kind, a.email)
+        return False
+    return send_email(a.email, m)
+
+
+def inscription_classe(classe, a) -> bool:
+    try:
+        lien = lien_apprenant(a)
+        seances = [r for r in classe.seances if not r.annule and r.debut]
+        lignes = [("Classe", classe.nom), ("Formateur", classe.owner.nom)]
+        if seances:
+            lignes.append(("Première séance", f"{jour_fr(seances[0].debut)} · {heures_fr(seances[0])}"))
+            lignes.append(("Séances", str(len(seances))))
+        notes = ["Les séances sont enregistrées : chaque rediffusion se télécharge pendant "
+                 f"{get_settings().recordings.conservation_jours} jours depuis ce lien."] if classe.enregistrement_auto else []
+        if not a.user_id:
+            notes.append("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas.")
+        m = T.Email(
+            sujet=f"Inscription : {classe.nom}", sur_titre="Classe virtuelle", titre=classe.nom,
+            salutation=T.salutation(a.nom),
+            intro=f"{classe.owner.nom} vous a inscrit(e) à cette classe virtuelle sur OpenDevOps Meet."
+            + (f" {classe.description}" if classe.description else ""),
+            lignes=lignes, bouton=T.Bouton("Ouvrir ma classe", lien), lien_secours=lien, notes=notes,
+            raison="Vous recevez cet e-mail parce qu’un formateur vous a inscrit(e) à une classe.")
+    except Exception:
+        log.exception("Échec de préparation de l'e-mail d'inscription pour %s", a.email)
+        return False
+    return send_email(a.email, m)
+
+
 # --- Comptes -----------------------------------------------------------------------
 
 ROLES = {
     "membre": "Membre : rejoint les réunions auxquelles il est invité",
-    "organisateur": "Organisateur : crée ses salons, démarre ses réunions, invite",
-    "admin": "Administrateur : gère les salons, les comptes et les paramètres",
+    "organisateur": "Organisateur : crée ses salles de réunions, démarre ses réunions, invite",
+    "formateur": "Formateur : crée ses classes virtuelles, anime les séances, suit l’assiduité",
+    "admin": "Administrateur : gère les salles de réunions, les comptes et les paramètres",
 }
 
 

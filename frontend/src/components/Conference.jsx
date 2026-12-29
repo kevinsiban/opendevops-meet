@@ -402,7 +402,7 @@ function ScreenShareGuard() {
   useEffect(() => {
     const check = () => {
       const sources = localParticipant.permissions?.canPublishSources || [];
-      const allowed = sources.length === 0 || sources.includes(3);
+      const allowed = localParticipant.permissions?.canPublish !== false && (sources.length === 0 || sources.includes(3));
       if (!allowed && localParticipant.isScreenShareEnabled) localParticipant.setScreenShareEnabled(false).catch(() => {});
     };
     localParticipant.on(ParticipantEvent.ParticipantPermissionsChanged, check);

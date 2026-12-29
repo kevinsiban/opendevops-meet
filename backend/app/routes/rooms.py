@@ -1,4 +1,4 @@
-"""Salons : création (organisateurs et administrateurs), démarrage, participation, modération."""
+"""Salles de réunions : création (organisateurs et administrateurs), démarrage, participation, modération."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from ..livekit_client import get_livekit, make_token
 from ..notify import notify_room
 from .recordings import start_for, stop_for
 from ..security import can_manage, can_see, current_user, is_invited, require_organizer
+from . import arriere_plans
 
 router = APIRouter(prefix="/api", tags=["salons"])
 
@@ -37,6 +38,7 @@ class RoomIn(BaseModel):
     partage_ecran_tous: bool = True
     enregistrement_auto: bool = False
     max_participants: int = Field(20, ge=2, le=500)
+    arriere_plan: str = ""
     invites: list[InviteIn] = []
 
 
@@ -50,28 +52,29 @@ class RoomPatch(BaseModel):
     partage_ecran_tous: bool | None = None
     enregistrement_auto: bool | None = None
     max_participants: int | None = Field(None, ge=2, le=500)
+    arriere_plan: str | None = None
     invites: list[InviteIn] | None = None
 
 
 def load_room(db: Session, room_id: int) -> Room:
     room = db.get(Room, room_id)
     if not room or room.annule:
-        raise HTTPException(404, "Salon introuvable.")
+        raise HTTPException(404, "Salle de réunion introuvable.")
     return room
 
 
 def managed_room(db: Session, room_id: int, user: User) -> Room:
     room = load_room(db, room_id)
     if not can_manage(user, room):
-        # même réponse qu'un salon inexistant : un organisateur ne voit pas les salons des autres
-        raise HTTPException(404, "Salon introuvable.")
+        # même réponse qu'une salle de réunion inexistante : un organisateur ne voit pas les salles de réunions des autres
+        raise HTTPException(404, "Salle de réunion introuvable.")
     return room
 
 
 def _apply_limits(db: Session, room: Room) -> None:
     rt = get_runtime(db)
     if room.max_participants > rt["max_participants_par_salon"]:
-        raise HTTPException(400, f"Au plus {rt['max_participants_par_salon']} participants par salon.")
+        raise HTTPException(400, f"Au plus {rt['max_participants_par_salon']} participants par salle de réunion.")
     if room.duree_min > rt["duree_max_heures"] * 60:
         raise HTTPException(400, f"Durée maximale : {rt['duree_max_heures']} heures.")
     if rt["salle_attente_obligatoire"]:
@@ -99,17 +102,21 @@ def _set_invites(db: Session, room: Room, invites: list[InviteIn]) -> tuple[list
 
 
 @router.get("/annuaire")
-def directory(user: User = Depends(require_organizer), db: Session = Depends(get_db)):
-    """Comptes actifs, pour inviter des membres."""
+def directory(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Comptes actifs, pour inviter des membres (organisateurs) ou inscrire des apprenants (formateurs)."""
+    if user.role not in ("organisateur", "formateur", "admin"):
+        raise HTTPException(403, "Réservé aux organisateurs, formateurs et administrateurs.")
     users = db.scalars(select(User).where(User.actif.is_(True)).order_by(User.nom))
-    return [{"id": u.id, "nom": u.nom, "email": u.email} for u in users]
+    return [{"id": u.id, "nom": u.nom, "email": u.email, "role": u.role} for u in users]
 
 
 @router.get("/rooms")
 def my_rooms(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rooms = db.scalars(select(Room).where(Room.annule.is_(False)).order_by(Room.debut.is_(None), Room.debut))
+    # les séances des classes virtuelles sont dans « Mes classes »
+    rooms = db.scalars(select(Room).where(Room.annule.is_(False), Room.classe_id.is_(None))
+                       .order_by(Room.debut.is_(None), Room.debut))
     if user.role == "admin":
-        # « Mes salons » d'un administrateur : les siens et ceux où il est invité ; tous les salons sont dans l'administration
+        # « Mes salles de réunions » d'un administrateur : les siennes et celles où il est invité ; toutes les salles de réunions sont dans l'administration
         visible = [r for r in rooms if r.owner_id == user.id or is_invited(user, r)]
     else:
         visible = [r for r in rooms if can_see(user, r)]
@@ -124,12 +131,13 @@ def create_room(data: RoomIn, tasks: BackgroundTasks, user: User = Depends(requi
                 debut=parse_dt(data.debut) if data.type == "programme" else None,
                 duree_min=data.duree_min, owner_id=user.id, salle_attente=data.salle_attente,
                 micros_coupes=data.micros_coupes, partage_ecran_tous=data.partage_ecran_tous,
-                enregistrement_auto=data.enregistrement_auto, max_participants=data.max_participants)
+                enregistrement_auto=data.enregistrement_auto, max_participants=data.max_participants,
+                arriere_plan=arriere_plans.valider(db, data.arriere_plan))
     room.owner = user
     _apply_limits(db, room)
     db.add(room)
     _set_invites(db, room, data.invites)
-    log_event(db, "salon", f"{user.nom} a créé le salon « {room.nom} »")
+    log_event(db, "salon", f"{user.nom} a créé la salle de réunion « {room.nom} »")
     db.commit()
     if room.invites:
         tasks.add_task(notify_room, room.id, "invitation")
@@ -140,7 +148,7 @@ def create_room(data: RoomIn, tasks: BackgroundTasks, user: User = Depends(requi
 def get_room(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = load_room(db, room_id)
     if not (can_see(user, room) or is_invited(user, room)):
-        raise HTTPException(404, "Salon introuvable.")
+        raise HTTPException(404, "Salle de réunion introuvable.")
     return room_out(db, room, user)
 
 
@@ -154,6 +162,8 @@ def update_room(room_id: int, data: RoomPatch, tasks: BackgroundTasks,
         v = getattr(data, f)
         if v is not None:
             setattr(room, f, v.strip() if isinstance(v, str) else v)
+    if data.arriere_plan is not None:
+        room.arriere_plan = arriere_plans.valider(db, data.arriere_plan)
     if data.debut is not None and room.type == "programme":
         room.debut = parse_dt(data.debut)
         room.rappel_envoye = False
@@ -180,7 +190,7 @@ def resend_invitations(room_id: int, user: User = Depends(current_user), db: Ses
     """Renvoie l'invitation à tous les invités (par exemple après un échec d'envoi)."""
     room = managed_room(db, room_id, user)
     if not room.invites:
-        raise HTTPException(400, "Ce salon n'a aucun invité.")
+        raise HTTPException(400, "Cette salle de réunion n'a aucun invité.")
     notify_room(room.id, "invitation")
     db.expire_all()
     room = db.get(Room, room_id)
@@ -200,7 +210,7 @@ async def cancel_room(room_id: int, tasks: BackgroundTasks, user: User = Depends
         m.fin = utcnow()
     notify = room.debut is not None and room.debut > utcnow() and not room.meetings
     room.annule = True
-    log_event(db, "salon", f"{user.nom} a supprimé le salon « {room.nom} »")
+    log_event(db, "salon", f"{user.nom} a supprimé la salle de réunion « {room.nom} »")
     db.commit()
     if notify and room.invites:
         tasks.add_task(notify_room, room.id, "annulation")
@@ -215,13 +225,13 @@ def _token_response(db: Session, room: Room, identity: str, name: str, admin: bo
 @router.post("/rooms/{room_id}/start")
 async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
-    """Démarrer la réunion : organisateur du salon ou administrateur uniquement.
+    """Démarrer la réunion : organisateur de la salle de réunion ou administrateur uniquement.
     Les invités sont prévenus par e-mail que la réunion a commencé (sauf celui qui la démarre)."""
     room = load_room(db, room_id)
     if not can_manage(user, room):
         if can_see(user, room) or is_invited(user, room):
             raise HTTPException(403, "Seul l'organisateur ou un administrateur démarre la réunion.")
-        raise HTTPException(404, "Salon introuvable.")
+        raise HTTPException(404, "Salle de réunion introuvable.")
     if room_status(db, room) == "termine":
         raise HTTPException(409, "Cette réunion est terminée.")
     if not active_meeting(db, room):
@@ -236,6 +246,8 @@ async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depen
         prevenir = [i.id for i in room.invites if i.email.lower() != (user.email or "").lower()]
         if prevenir:
             tasks.add_task(notify_room, room.id, "demarrage", prevenir)
+        elif room.classe_id:
+            tasks.add_task(notify_room, room.id, "demarrage")  # séance : tous les apprenants
         if room.enregistrement_auto:
             try:
                 await start_for(db, room, user)
@@ -250,7 +262,7 @@ def join_meeting(room_id: int, user: User = Depends(current_user), db: Session =
     room = load_room(db, room_id)
     manage = can_manage(user, room)
     if not (manage or is_invited(user, room)):
-        raise HTTPException(404, "Salon introuvable.")
+        raise HTTPException(404, "Salle de réunion introuvable.")
     if not active_meeting(db, room):
         raise HTTPException(409, "La réunion n'a pas encore commencé : l'organisateur doit la démarrer.")
     return _token_response(db, room, f"u{user.id}", user.nom, admin=manage)
@@ -307,11 +319,24 @@ async def participants(room_id: int, user: User = Depends(current_user), db: Ses
     return await get_livekit().list_participants(room)
 
 
+PAROLE = {"donner-parole": (["camera", "microphone"], "micro-camera"), "donner-micro": (["microphone"], "micro")}
+
+
 @router.post("/rooms/{room_id}/participants/{identity}/{action}")
-async def moderate(room_id: int, identity: str, action: Literal["exclure", "couper-micro", "baisser-main", "autoriser-ecran", "retirer-ecran"],
+async def moderate(room_id: int, identity: str,
+                   action: Literal["exclure", "couper-micro", "baisser-main", "autoriser-ecran", "retirer-ecran",
+                                   "donner-parole", "donner-micro", "reprendre-parole"],
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     lk = get_livekit()
+    if action in PAROLE:
+        # mode cours : la main est baissée, le participant peut publier micro (et caméra)
+        sources, parole = PAROLE[action]
+        await lk.set_publish(room, identity, sources, {"main": "", "parole": parole})
+        return {"ok": True}
+    if action == "reprendre-parole":
+        await lk.set_publish(room, identity, None if room.mode_cours else _sources_libres(room), {"parole": ""})
+        return {"ok": True}
     if action == "exclure":
         await lk.remove_participant(room, identity)
         log_event(db, "reunion", f"{user.nom} a exclu un participant de « {room.nom} »")
@@ -324,3 +349,28 @@ async def moderate(room_id: int, identity: str, action: Literal["exclure", "coup
         await lk.lower_hand(room, identity)
         return {"ok": True}
     return {"ok": await lk.mute_microphone(room, identity)}
+
+
+def _sources_libres(room: Room) -> list[str]:
+    return ["camera", "microphone"] + (["screen_share", "screen_share_audio"] if room.partage_ecran_tous else [])
+
+
+class ModeCoursIn(BaseModel):
+    actif: bool
+
+
+@router.post("/rooms/{room_id}/mode-cours")
+async def set_mode_cours(room_id: int, data: ModeCoursIn, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    """Active ou coupe le mode cours pendant la séance : les participants qui ne gèrent pas
+    la réunion perdent (ou retrouvent) le droit de publier. Les formateurs gardent tous leurs droits."""
+    room = managed_room(db, room_id, user)
+    room.mode_cours = data.actif
+    db.commit()
+    if active_meeting(db, room):
+        lk = get_livekit()
+        for p in await lk.list_participants(room):
+            if p.get("metadata") == "organisateur":
+                continue
+            await lk.set_publish(room, p["identity"], None if data.actif else _sources_libres(room), {"parole": ""})
+    return {"mode_cours": room.mode_cours}

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { api, taille } from '../api.js';
 import { useConfirm } from '../components/Dialog.jsx';
 
 const Code = ({ children }) => <code style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }}>{children}</code>;
@@ -15,7 +15,7 @@ export default function Settings() {
   const flash = (t) => { setOk(t); setErr(''); setTimeout(() => setOk(''), 4000); };
 
   const save = async () => {
-    if (!(await confirm({ titre: 'Enregistrer les paramètres ?', message: 'Les nouvelles limites s’appliquent aux prochains salons et aux prochaines réunions démarrées.', confirmer: 'Enregistrer' }))) return;
+    if (!(await confirm({ titre: 'Enregistrer les paramètres ?', message: 'Les nouvelles limites s’appliquent aux prochaines salles de réunions et aux prochaines réunions démarrées.', confirmer: 'Enregistrer' }))) return;
     try { setR(await api.put('/api/admin/settings', { ...r })); flash('Paramètres enregistrés.'); } catch (e) { setErr(e.message); }
   };
   const testMail = async () => {
@@ -53,12 +53,12 @@ export default function Settings() {
         <section className="card">
           <h2>Limites</h2>
           <div className="grid3">
-            <label className="field">Par salon<input min={2} max={500} {...num('max_participants_par_salon')} /></label>
+            <label className="field">Par salle de réunion<input min={2} max={500} {...num('max_participants_par_salon')} /></label>
             <label className="field">Réunions simultanées<input min={1} max={200} {...num('salons_simultanes')} /></label>
             <label className="field">Durée max. (heures)<input min={1} max={24} {...num('duree_max_heures')} /></label>
           </div>
           <label className="switch-row" style={{ borderTop: '1px solid #EFEDE7' }}>
-            <span><b>Salle d’attente obligatoire pour les invités</b><span className="help">S’applique à tous les salons, même si l’organisateur l’a désactivée</span></span>
+            <span><b>Salle d’attente obligatoire pour les invités</b><span className="help">S’applique à toutes les salles de réunions, même si l’organisateur l’a désactivée</span></span>
             <input type="checkbox" role="switch" checked={r.salle_attente_obligatoire} onChange={(e) => setR({ ...r, salle_attente_obligatoire: e.target.checked })} />
           </label>
         </section>
@@ -84,9 +84,81 @@ export default function Settings() {
             <div className="field">Stockés<span className="readonly">{s.enregistrements.nombre} · {String(s.enregistrements.taille_go).replace('.', ',')} Go</span></div>
             <div className="field">Espace libre<span className="readonly">{s.enregistrements.libre_go == null ? '—' : `${String(s.enregistrements.libre_go).replace('.', ',')} Go`}</span></div>
           </div>
-          <p className="help" style={{ margin: 0 }}>Un enregistrement est téléchargeable par l’organisateur du salon et les administrateurs pendant {s.enregistrements.conservation_jours} jours, puis le fichier est supprimé du serveur. Durée réglable dans la section <Code>enregistrements</Code> du fichier de configuration, 7 jours au maximum.</p>
+          <p className="help" style={{ margin: 0 }}>Un enregistrement est téléchargeable par l’organisateur de la salle de réunion et les administrateurs pendant {s.enregistrements.conservation_jours} jours, puis le fichier est supprimé du serveur. Durée réglable dans la section <Code>enregistrements</Code> du fichier de configuration, 7 jours au maximum.</p>
+        </section>
+        <section className="card">
+          <h2>Effets de caméra</h2>
+          <p className="help" style={{ margin: 0 }}>Flou et arrière-plans sont calculés dans le navigateur de chaque participant : le serveur ne reçoit que l’image déjà traitée.</p>
+          {EFFETS.map(([k, t, d]) => (
+            <label key={k} className="switch-row">
+              <span><b>{t}</b><span className="help">{d}</span></span>
+              <input type="checkbox" role="switch" checked={Boolean(r[k])} onChange={(e) => setR({ ...r, [k]: e.target.checked })} />
+            </label>
+          ))}
         </section>
       </div>
+      <ArrierePlans />
     </>
+  );
+}
+
+const EFFETS = [
+  ['effets_flou', 'Flouter l’arrière-plan', 'Flou léger ou fort'],
+  ['effets_catalogue', 'Choisir une image du catalogue', 'Les images ci-dessous'],
+  ['effets_image_perso', 'Utiliser sa propre image', 'Elle reste dans le navigateur du participant et n’est jamais envoyée au serveur'],
+  ['flou_externes_defaut', 'Flou par défaut pour les invités externes', 'Ils peuvent le retirer dans l’aperçu ou pendant la réunion'],
+];
+
+function ArrierePlans() {
+  const [liste, setListe] = useState(null);
+  const [nom, setNom] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef(null);
+  const confirm = useConfirm();
+  const charger = () => api.get('/api/admin/arriere-plans').then(setListe).catch((e) => setErr(e.message));
+  useEffect(() => { charger(); }, []);
+  const ajouter = async (ev) => {
+    const f = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!f) return;
+    const form = new FormData();
+    form.append('fichier', f);
+    setBusy(true); setErr('');
+    try { await api.upload(`/api/admin/arriere-plans?nom=${encodeURIComponent(nom)}`, form); setNom(''); charger(); } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const retirer = async (b) => {
+    const u = b.utilisation;
+    const usage = u.salons || u.classes ? ` Elle est proposée par défaut dans ${u.salons} salle(s) de réunions et ${u.classes} classe(s), qui repasseront sans arrière-plan.` : '';
+    if (!(await confirm({ titre: `Retirer « ${b.nom} » ?`, message: `L’image disparaît du catalogue.${usage}`, confirmer: 'Retirer', danger: true }))) return;
+    try { await api.del(`/api/admin/arriere-plans/${b.id}`); charger(); } catch (e) { setErr(e.message); }
+  };
+  return (
+    <section className="card" style={{ marginTop: 20 }}>
+      <div className="card-head">
+        <div><h2>Arrière-plans</h2><p className="help" style={{ margin: '4px 0 0' }}>Images proposées à tous les participants, dans l’aperçu et pendant les réunions. JPG, PNG ou WebP, 5 Mo au plus, format 16:9 conseillé.</p></div>
+        <span className="acts">
+          <input aria-label="Nom de l’image" placeholder="Nom (facultatif)" value={nom} onChange={(e) => setNom(e.target.value)} style={{ height: 32 }} />
+          <button className="btn primary" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Envoi…' : 'Ajouter une image'}</button>
+        </span>
+      </div>
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={ajouter} />
+      {err && <div className="error" role="alert">{err}</div>}
+      {liste && liste.length === 0 && <p className="muted small" style={{ margin: 0 }}>Aucune image pour l’instant.</p>}
+      <div className="catalogue">
+        {(liste || []).map((b) => (
+          <figure key={b.id} className="catalogue-item">
+            <img src={b.url} alt="" />
+            <figcaption>
+              <span><b>{b.nom}</b><span className="muted small" style={{ display: 'block' }}>
+                {b.utilisation.salons || b.utilisation.classes ? `par défaut : ${b.utilisation.salons} salle(s) de réunions, ${b.utilisation.classes} classe(s)` : 'non utilisée par défaut'} · {taille(b.taille)}
+              </span></span>
+              <button className="btn small" onClick={() => retirer(b)}>Retirer</button>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
   );
 }

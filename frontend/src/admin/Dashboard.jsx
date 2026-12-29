@@ -35,16 +35,16 @@ export default function Dashboard() {
         <span className="badge live">Serveur opérationnel</span>
       </div>
       <div className="kpis">
-        <div className="kpi"><div className="l">Salons en cours</div><div className="v">{d.salons_en_cours}</div><div className="s">sur {d.salons_actifs} salons actifs</div></div>
+        <div className="kpi"><div className="l">Salles de réunions en cours</div><div className="v">{d.salons_en_cours}</div><div className="s">sur {d.salons_actifs} salons actifs</div></div>
         <div className="kpi"><div className="l">Participants connectés</div><div className="v">{d.participants_connectes}</div><div className="s">dont {d.invites_connectes} invité{d.invites_connectes > 1 ? 's' : ''} externe{d.invites_connectes > 1 ? 's' : ''}</div></div>
         <div className="kpi"><div className="l">Heures de réunion ce mois</div><div className="v">{String(d.heures_mois).replace('.', ',')} h</div><div className="s">{d.reunions_mois} réunion{d.reunions_mois > 1 ? 's' : ''}</div></div>
         <div className="kpi"><div className="l">Enregistrements stockés</div><div className="v">{String(d.enregistrements.taille_go).replace('.', ',')} Go</div><div className="s">{d.enregistrements.nombre} fichier{d.enregistrements.nombre > 1 ? 's' : ''} · supprimés après 7 jours</div></div>
       </div>
       <div className="row">
         <section className="card flush wide">
-          <div className="card-head" style={{ padding: '18px 22px' }}><h2>Salons en cours</h2><Link to="/admin/salons" className="small">Tous les salons</Link></div>
+          <div className="card-head" style={{ padding: '18px 22px' }}><h2>Salles de réunions en cours</h2><Link to="/admin/salons" className="small">Toutes les salles de réunions</Link></div>
           <table className="t">
-            <thead><tr><th>Salon</th><th>Participants</th><th>Durée</th><th>Organisateur</th><th /></tr></thead>
+            <thead><tr><th>Salle de réunion</th><th>Participants</th><th>Durée</th><th>Organisateur</th><th /></tr></thead>
             <tbody>
               {d.en_cours.length === 0 && <tr><td colSpan={5} className="muted">Aucune réunion en cours.</td></tr>}
               {d.en_cours.map((m) => (

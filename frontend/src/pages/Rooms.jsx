@@ -46,16 +46,16 @@ export default function Rooms() {
     <div className={`page salons-page ${canCreate ? 'avec-barre' : ''}`}>
       <div className="page-head">
         <div>
-          <h1>Mes salons</h1>
-          <p>{canCreate ? 'Les salons que vous organisez' : 'Les réunions auxquelles vous êtes invité'}{live ? <> · <b className="txt-vert">{live} en cours</b></> : ''}</p>
+          <h1>Mes salles de réunions</h1>
+          <p>{canCreate ? 'Les salles de réunions que vous organisez' : 'Les réunions auxquelles vous êtes invité'}{live ? <> · <b className="txt-vert">{live} en cours</b></> : ''}</p>
         </div>
         <div className="page-actions">
           <label className="recherche">
-            <span className="sr-only">Rechercher un salon</span>
+            <span className="sr-only">Rechercher une salle de réunion</span>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#616161" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-            <input type="search" placeholder="Rechercher un salon" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input type="search" placeholder="Rechercher une salle de réunion" value={q} onChange={(e) => setQ(e.target.value)} />
           </label>
-          {canCreate && <Link to="/salons/nouveau" className="btn primary grand nouveau-haut"><Plus />Nouveau salon</Link>}
+          {canCreate && <Link to="/salons/nouveau" className="btn primary grand nouveau-haut"><Plus />Nouvelle salle de réunion</Link>}
         </div>
       </div>
 
@@ -70,7 +70,7 @@ export default function Rooms() {
       {err && <div className="error">{err}</div>}
       {rooms && shown.length === 0 && (
         <div className="empty">
-          {canCreate ? 'Aucun salon pour l’instant. Créez-en un avec « Nouveau salon ».' : 'Vous n’êtes invité à aucune réunion pour l’instant.'}
+          {canCreate ? 'Aucune salle de réunion pour l’instant. Créez-en une avec « Nouvelle salle de réunion ».' : 'Vous n’êtes invité à aucune réunion pour l’instant.'}
         </div>
       )}
 
@@ -95,7 +95,7 @@ export default function Rooms() {
                   {menu === r.id && (
                     <span className="plus-menu" role="menu">
                       <button role="menuitem" onClick={() => { copy(r); setMenu(null); }}>{copied === r.id ? 'Lien copié' : 'Copier le lien d’invitation'}</button>
-                      <button role="menuitem" onClick={() => nav(`/salons/${r.id}/modifier`)}>Modifier le salon</button>
+                      <button role="menuitem" onClick={() => nav(`/salons/${r.id}/modifier`)}>Modifier la salle de réunion</button>
                     </span>
                   )}
                 </span>
@@ -107,7 +107,7 @@ export default function Rooms() {
       </div>
       {canCreate && (
         <div className="barre-bas">
-          <Link to="/salons/nouveau" className="btn primary block grand"><Plus />Nouveau salon</Link>
+          <Link to="/salons/nouveau" className="btn primary block grand"><Plus />Nouvelle salle de réunion</Link>
         </div>
       )}
     </div>

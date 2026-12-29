@@ -12,15 +12,15 @@ export default function AdminRooms() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Salons</h1><p>Tous les salons, quel que soit leur organisateur</p></div>
-        <Link to="/admin/salons/nouveau" className="btn primary">+ Créer un salon</Link>
+        <div><h1>Salles de réunions</h1><p>Toutes les salles de réunions, quel que soit leur organisateur</p></div>
+        <Link to="/admin/salons/nouveau" className="btn primary">+ Créer une salle de réunion</Link>
       </div>
       {err && <div className="error">{err}</div>}
       <section className="card flush">
         <table className="t">
-          <thead><tr><th>Salon</th><th>Statut</th><th>Quand</th><th>Organisateur</th><th>Invités</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Salle de réunion</th><th>Statut</th><th>Quand</th><th>Organisateur</th><th>Invités</th><th>Actions</th></tr></thead>
           <tbody>
-            {rooms.length === 0 && <tr><td colSpan={6} className="muted">Aucun salon.</td></tr>}
+            {rooms.length === 0 && <tr><td colSpan={6} className="muted">Aucune salle de réunion.</td></tr>}
             {rooms.map((r) => (
               <tr key={r.id}>
                 <td><b>{r.nom}</b><span className="sub">{r.description}</span></td>

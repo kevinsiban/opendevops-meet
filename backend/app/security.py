@@ -13,7 +13,7 @@ from fastapi import Cookie, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .db import Room, User, get_db
+from .db import Classe, ClasseApprenant, Room, User, get_db
 
 COOKIE = "meet_session"
 SESSION_HOURS = 12
@@ -75,21 +75,48 @@ def require_admin(user: User = Depends(current_user)) -> User:
 def require_organizer(user: User = Depends(current_user)) -> User:
     if user.role not in ("organisateur", "admin"):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Seuls les organisateurs et les administrateurs créent des salons.")
+                            "Seuls les organisateurs et les administrateurs créent des salles de réunions.")
     return user
 
 
+def require_trainer(user: User = Depends(current_user)) -> User:
+    if user.role not in ("formateur", "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Seuls les formateurs et les administrateurs créent des classes.")
+    return user
+
+
+def is_trainer(user: User, classe: Classe) -> bool:
+    """Formateur de la classe (créateur ou co-formateur) ou administrateur."""
+    if user.role == "admin":
+        return True
+    return classe.owner_id == user.id or any(f.user_id == user.id for f in classe.formateurs)
+
+
+def learner_of(user: User, classe: Classe) -> ClasseApprenant | None:
+    """Inscription d'un compte Meet à la classe (par son compte ou son adresse e-mail)."""
+    email = (user.email or "").lower()
+    return next((a for a in classe.apprenants if a.user_id == user.id or (a.email or "").lower() == email), None)
+
+
 def can_manage(user: User, room: Room) -> bool:
-    """Démarrer, modifier, modérer : l'organisateur du salon ou un administrateur."""
+    """Démarrer, modifier, modérer : l'organisateur de la salle de réunion ou un administrateur.
+    Séance d'une classe : ses formateurs ou un administrateur."""
+    if room.classe_id is not None and room.classe is not None:
+        return is_trainer(user, room.classe)
     return user.role == "admin" or (user.role == "organisateur" and room.owner_id == user.id)
 
 
 def is_invited(user: User, room: Room) -> bool:
+    if room.classe_id is not None and room.classe is not None:
+        return learner_of(user, room.classe) is not None
     return any(i.user_id == user.id or i.email.lower() == user.email.lower() for i in room.invites)
 
 
 def can_see(user: User, room: Room) -> bool:
-    """Un organisateur ne voit que ses salons ; un membre, ceux où il est invité."""
+    """Un organisateur ne voit que ses salles de réunions ; un membre, celles où il est invité."""
+    if room.classe_id is not None and room.classe is not None:
+        return is_trainer(user, room.classe) or is_invited(user, room)
     if user.role == "admin":
         return True
     if user.role == "organisateur":

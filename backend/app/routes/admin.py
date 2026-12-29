@@ -88,12 +88,12 @@ class UserIn(BaseModel):
     nom: str = Field(min_length=2, max_length=120)
     identifiant: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9._-]+$")
     email: EmailStr
-    role: Literal["membre", "organisateur", "admin"] = "membre"
+    role: Literal["membre", "organisateur", "formateur", "admin"] = "membre"
 
 
 class UserPatch(BaseModel):
     nom: str | None = None
-    role: Literal["membre", "organisateur", "admin"] | None = None
+    role: Literal["membre", "organisateur", "formateur", "admin"] | None = None
     actif: bool | None = None
 
 
@@ -160,7 +160,7 @@ def resend_activation(user_id: int, tasks: BackgroundTasks, _: User = Depends(re
 
 @router.get("/rooms")
 def all_rooms(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
-    rooms = db.scalars(select(Room).where(Room.annule.is_(False)).order_by(Room.id.desc()))
+    rooms = db.scalars(select(Room).where(Room.annule.is_(False), Room.classe_id.is_(None)).order_by(Room.id.desc()))
     return [room_out(db, r, admin) for r in rooms]
 
 
@@ -204,7 +204,7 @@ def history_detail(meeting_id: int, _: User = Depends(require_admin), db: Sessio
 def history_csv(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["Début (UTC)", "Fin (UTC)", "Salon", "Organisateur", "Durée (min)", "Présents"])
+    w.writerow(["Début (UTC)", "Fin (UTC)", "Salle de réunion", "Organisateur", "Durée (min)", "Présents"])
     for m in db.scalars(select(Meeting).order_by(Meeting.debut.desc())):
         r = _meeting_row(m)
         w.writerow([r["debut"], r["fin"] or "", r["salon"], r["organisateur"], r["duree_min"], r["presents"]])
@@ -221,6 +221,10 @@ class RuntimeIn(BaseModel):
     duree_max_heures: int | None = Field(None, ge=1, le=24)
     salle_attente_obligatoire: bool | None = None
     rappel_minutes: int | None = Field(None, ge=0, le=1440)
+    effets_flou: bool | None = None
+    effets_catalogue: bool | None = None
+    effets_image_perso: bool | None = None
+    flou_externes_defaut: bool | None = None
 
 
 def _mask(v: str) -> str:

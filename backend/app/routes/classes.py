@@ -1,0 +1,722 @@
+"""Classes virtuelles : formateurs, apprenants, séances, émargement, supports et rediffusions.
+
+- Une classe est créée par un formateur ou un administrateur ; ses co-formateurs la gèrent aussi.
+- Chaque séance est une salle de réunion (Room, classe_id) : démarrage, participation, modération, enregistrement
+  et présences passent par les routes des salles de réunions, avec les droits de la classe (voir security.py).
+- Un apprenant est un compte Meet (il passe par « Mes classes ») ou un externe, qui reçoit un lien
+  personnel : pas de code ni de salle d'attente, et sa présence est comptée à son nom.
+- Émargement : présent à partir du seuil de la classe (75 % par défaut) de la durée réelle de la
+  séance, reconnexions cumulées ; partiel en dessous ; absent sans connexion. Le formateur corrige.
+- Rediffusion : chaque enregistrement se télécharge par les apprenants pendant la durée de
+  conservation (7 jours au plus), puis le fichier est supprimé (voir recordings.py).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import (APIRouter, BackgroundTasks, Depends, Form, HTTPException,
+                     UploadFile)
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..common import active_meeting, get_runtime, iso, parse_dt, room_out, room_status, seance_numero
+from ..config import get_settings
+from ..db import (Classe, ClasseApprenant, ClasseFormateur, ClasseSupport,
+                  PresenceCorrection, Recording, Room, User, get_db, log_event, utcnow)
+from ..livekit_client import get_livekit, make_token
+from ..notify import notify_classe, notify_room
+from ..security import current_user, is_trainer, learner_of, require_trainer
+from . import arriere_plans
+
+router = APIRouter(prefix="/api", tags=["classes"])
+log = logging.getLogger("meet.classes")
+
+MAX_SUPPORT = 50 * 1024 * 1024
+STATUTS = ("present", "partiel", "absent")
+
+
+# Modèles d'entrée -------------------------------------------------------------------
+
+class ApprenantIn(BaseModel):
+    email: EmailStr
+    nom: str = Field("", max_length=160)
+
+
+class SeanceIn(BaseModel):
+    debut: str
+    duree_min: int = Field(180, ge=15, le=24 * 60)
+    titre: str = Field("", max_length=200)
+
+
+class ClasseIn(BaseModel):
+    nom: str = Field(min_length=2, max_length=160)
+    description: str = ""
+    seuil_presence: int = Field(75, ge=10, le=100)
+    enregistrement_auto: bool = True
+    arriere_plan: str = ""
+    formateurs: list[int] = []          # co-formateurs (comptes formateur ou administrateur)
+    apprenants: list[ApprenantIn] = []
+    seances: list[SeanceIn] = []
+
+
+class ClassePatch(BaseModel):
+    nom: str | None = Field(None, min_length=2, max_length=160)
+    description: str | None = None
+    seuil_presence: int | None = Field(None, ge=10, le=100)
+    enregistrement_auto: bool | None = None
+    arriere_plan: str | None = None
+    formateurs: list[int] | None = None
+
+
+class SeancePatch(BaseModel):
+    debut: str | None = None
+    duree_min: int | None = Field(None, ge=15, le=24 * 60)
+    titre: str | None = Field(None, max_length=200)
+
+
+class CorrectionIn(BaseModel):
+    statut: str | None = None  # present | partiel | absent ; None : revenir au calcul
+
+
+# Accès ------------------------------------------------------------------------------
+
+def load_classe(db: Session, classe_id: int) -> Classe:
+    c = db.get(Classe, classe_id)
+    if not c or c.archivee:
+        raise HTTPException(404, "Classe introuvable.")
+    return c
+
+
+def trainer_classe(db: Session, classe_id: int, user: User) -> Classe:
+    c = load_classe(db, classe_id)
+    if not is_trainer(user, c):
+        raise HTTPException(404, "Classe introuvable.")
+    return c
+
+
+def _seance(db: Session, classe: Classe, room_id: int) -> Room:
+    r = db.get(Room, room_id)
+    if not r or r.classe_id != classe.id or r.annule:
+        raise HTTPException(404, "Séance introuvable.")
+    return r
+
+
+def by_token(db: Session, token: str) -> ClasseApprenant:
+    a = db.scalar(select(ClasseApprenant).where(ClasseApprenant.token == token))
+    if not a or a.classe.archivee:
+        raise HTTPException(404, "Ce lien n'est pas valable, ou l'inscription a été retirée.")
+    return a
+
+
+# Calculs ----------------------------------------------------------------------------
+
+def seances_actives(classe: Classe) -> list[Room]:
+    rs = [r for r in classe.seances if not r.annule]
+    rs.sort(key=lambda r: (r.debut is None, r.debut, r.id))
+    return rs
+
+
+def seance_terminee(room: Room) -> bool:
+    return bool(room.meetings) and all(m.fin for m in room.meetings)
+
+
+def _union(intervals: list[tuple[datetime, datetime]]) -> float:
+    """Durée totale (secondes) d'intervalles qui peuvent se chevaucher (deux onglets, reconnexions)."""
+    total, cur_s, cur_e = 0.0, None, None
+    for s, e in sorted(intervals):
+        if cur_e is None or s > cur_e:
+            if cur_e is not None:
+                total += (cur_e - cur_s).total_seconds()
+            cur_s, cur_e = s, e
+        else:
+            cur_e = max(cur_e, e)
+    if cur_e is not None:
+        total += (cur_e - cur_s).total_seconds()
+    return total
+
+
+def _identities(db: Session, a: ClasseApprenant) -> set[str]:
+    ids = {f"a{a.id}"}
+    if a.user_id:
+        ids.add(f"u{a.user_id}")
+    u = db.scalar(select(User).where(User.email == (a.email or "").lower()))
+    if u:
+        ids.add(f"u{u.id}")
+    return ids
+
+
+def emargement(db: Session, room: Room) -> dict:
+    """Présence de chaque apprenant à une séance (durée cumulée, statut calculé ou corrigé)."""
+    classe = room.classe
+    now = utcnow()
+    meetings = list(room.meetings)
+    ref = sum(((m.fin or now) - m.debut).total_seconds() for m in meetings) or room.duree_min * 60
+    corrections = {c.apprenant_id: c for c in db.scalars(select(PresenceCorrection).where(PresenceCorrection.room_id == room.id))}
+    rows = []
+    for a in classe.apprenants:
+        ids = _identities(db, a)
+        spans = [(p.arrivee, p.depart or now) for m in meetings for p in m.presences if p.identity in ids]
+        duree = _union(spans)
+        ratio = duree / ref if ref else 0
+        calcule = "present" if ratio * 100 >= classe.seuil_presence else ("partiel" if duree > 0 else "absent")
+        corr = corrections.get(a.id)
+        rows.append({"apprenant_id": a.id, "nom": a.nom or a.email, "email": a.email, "compte": a.user_id is not None,
+                     "duree_min": round(duree / 60), "pourcentage": round(ratio * 100) if ref else 0,
+                     "statut": corr.statut if corr else calcule, "statut_calcule": calcule, "corrige": corr is not None})
+    compte = {s: sum(1 for r in rows if r["statut"] == s) for s in STATUTS}
+    return {"seance_id": room.id, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
+            "duree_reelle_min": round(ref / 60), "seuil": classe.seuil_presence, "termine": seance_terminee(room),
+            "en_cours": active_meeting(db, room) is not None, "lignes": rows, **compte}
+
+
+def _rediffusion(db: Session, room: Room) -> dict | None:
+    """Dernier enregistrement d'une séance, vu par un apprenant."""
+    rec = db.scalar(select(Recording).where(Recording.room_id == room.id, Recording.statut != "echec")
+                    .order_by(Recording.id.desc()))
+    if not rec:
+        return None
+    now = utcnow()
+    if rec.statut == "en_cours":
+        return {"id": rec.id, "etat": "en_cours"}
+    if rec.statut == "expire" or (rec.expire_at and rec.expire_at <= now) or not rec.fichier:
+        return {"id": rec.id, "etat": "expiree", "expire_le": iso(rec.expire_at)}
+    reste = (rec.expire_at - now).total_seconds() / 86400 if rec.expire_at else None
+    return {"id": rec.id, "etat": "disponible", "expire_le": iso(rec.expire_at), "taille": rec.taille,
+            "jours_restants": max(0, int(reste + 0.999)) if reste is not None else None,
+            "duree_min": round((rec.fin - rec.debut).total_seconds() / 60) if rec.fin else None}
+
+
+def seance_out(db: Session, room: Room, *, formateur: bool) -> dict:
+    out = {"id": room.id, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
+           "duree_min": room.duree_min, "statut": room_status(db, room), "en_cours": active_meeting(db, room) is not None,
+           "termine": seance_terminee(room), "rediffusion": _rediffusion(db, room),
+           "enregistrement_auto": room.enregistrement_auto, "arriere_plan": room.arriere_plan or ""}
+    if formateur and out["termine"]:
+        e = emargement(db, room)
+        out["presents"] = e["present"]
+    return out
+
+
+def _assiduite(db: Session, classe: Classe) -> tuple[dict[int, dict], int | None]:
+    """Par apprenant : séances suivies (présent) sur séances terminées ; moyenne de la classe en %."""
+    faites = [r for r in seances_actives(classe) if seance_terminee(r)]
+    par = {a.id: {"suivies": 0, "partielles": 0, "terminees": len(faites)} for a in classe.apprenants}
+    taux = []
+    for r in faites:
+        e = emargement(db, r)
+        for ligne in e["lignes"]:
+            if ligne["statut"] == "present":
+                par[ligne["apprenant_id"]]["suivies"] += 1
+            elif ligne["statut"] == "partiel":
+                par[ligne["apprenant_id"]]["partielles"] += 1
+        if e["lignes"]:
+            taux.append(e["present"] / len(e["lignes"]))
+    return par, (round(100 * sum(taux) / len(taux)) if taux else None)
+
+
+def _prochaine(db: Session, classe: Classe) -> Room | None:
+    now = utcnow()
+    for r in seances_actives(classe):
+        if active_meeting(db, r):
+            return r
+    return next((r for r in seances_actives(classe) if not r.meetings and r.debut and r.debut >= now.replace(hour=0, minute=0)), None)
+
+
+def _support_out(s: ClasseSupport, url: str) -> dict:
+    return {"id": s.id, "nom": s.nom, "type": s.type, "taille": s.taille, "auteur": s.auteur,
+            "seance_id": s.room_id, "ajoute_le": iso(s.created_at), "lien": url}
+
+
+def _supports(db: Session, classe: Classe) -> list[ClasseSupport]:
+    return db.scalars(select(ClasseSupport).where(ClasseSupport.classe_id == classe.id)
+                      .order_by(ClasseSupport.created_at)).all()
+
+
+def classe_resume(db: Session, c: Classe, user: User) -> dict:
+    seances = seances_actives(c)
+    p = _prochaine(db, c)
+    return {"id": c.id, "nom": c.nom, "description": c.description, "formateur": c.owner.nom,
+            "role": "formateur" if is_trainer(user, c) else "apprenant", "nb_apprenants": len(c.apprenants),
+            "nb_seances": len(seances), "nb_terminees": sum(1 for r in seances if seance_terminee(r)),
+            "prochaine": seance_out(db, p, formateur=False) if p else None}
+
+
+def classe_formateur(db: Session, c: Classe, user: User) -> dict:
+    s = get_settings()
+    par, moyenne = _assiduite(db, c)
+    seances = seances_actives(c)
+    recs = [x for x in (_rediffusion(db, r) for r in seances) if x and x["etat"] == "disponible"]
+    return {
+        "id": c.id, "nom": c.nom, "description": c.description, "role": "formateur",
+        "seuil_presence": c.seuil_presence, "enregistrement_auto": c.enregistrement_auto, "arriere_plan": c.arriere_plan,
+        "createur": {"id": c.owner.id, "nom": c.owner.nom},
+        "formateurs": [{"id": c.owner.id, "nom": c.owner.nom, "createur": True}]
+        + [{"id": f.user.id, "nom": f.user.nom, "createur": False} for f in c.formateurs if f.user_id != c.owner_id],
+        "seances": [seance_out(db, r, formateur=True) for r in seances],
+        "apprenants": [{"id": a.id, "nom": a.nom, "email": a.email, "compte": a.user_id is not None,
+                        "lien": None if a.user_id else s.link("/c/" + a.token), "notifie": a.notifie_at is not None,
+                        **par.get(a.id, {})} for a in c.apprenants],
+        "supports": [_support_out(x, f"/api/classes/{c.id}/supports/{x.id}") for x in _supports(db, c)],
+        "indicateurs": {"apprenants": len(c.apprenants), "comptes": sum(1 for a in c.apprenants if a.user_id),
+                        "externes": sum(1 for a in c.apprenants if not a.user_id), "seances": len(seances),
+                        "terminees": sum(1 for r in seances if seance_terminee(r)), "assiduite": moyenne,
+                        "rediffusions": len(recs)},
+        "prochaine": (lambda p: seance_out(db, p, formateur=True) if p else None)(_prochaine(db, c)),
+        "conservation_jours": s.recordings.conservation_jours,
+    }
+
+
+def classe_apprenant(db: Session, c: Classe, a: ClasseApprenant, *, externe: bool) -> dict:
+    """Vue d'un apprenant : prochaine séance, rediffusions, assiduité, supports."""
+    par, _ = _assiduite(db, c)
+    base = f"/api/acces-classe/{a.token}" if externe else f"/api/classes/{c.id}"
+    seances = []
+    faites = {r.id: emargement(db, r) for r in seances_actives(c) if seance_terminee(r)}
+    for r in seances_actives(c):
+        so = seance_out(db, r, formateur=False)
+        if so["rediffusion"] and so["rediffusion"]["etat"] == "disponible":
+            rid = so["rediffusion"]["id"]
+            so["rediffusion"]["lien"] = (f"{base}/rediffusions/{rid}" if externe else f"/api/recordings/{rid}/download")
+        e = faites.get(r.id)
+        so["ma_presence"] = next((x["statut"] for x in e["lignes"] if x["apprenant_id"] == a.id), None) if e else None
+        seances.append(so)
+    p = _prochaine(db, c)
+    return {"id": c.id, "nom": c.nom, "description": c.description, "role": "apprenant", "externe": externe,
+            "formateur": c.owner.nom, "moi": {"nom": a.nom or a.email, "email": a.email},
+            "seances": seances, "prochaine": next((x for x in seances if p and x["id"] == p.id), None),
+            "assiduite": par.get(a.id), "supports": [_support_out(x, f"{base}/supports/{x.id}") for x in _supports(db, c)],
+            "enregistrement_auto": c.enregistrement_auto, "conservation_jours": get_settings().recordings.conservation_jours}
+
+
+# Création et modification ------------------------------------------------------------
+
+def _max_participants(db: Session, c: Classe) -> int:
+    rt = get_runtime(db)
+    besoin = len(c.apprenants) + 1 + len(c.formateurs) + 2
+    if len(c.apprenants) + 1 + len(c.formateurs) > rt["max_participants_par_salon"]:
+        raise HTTPException(400, f"Au plus {rt['max_participants_par_salon']} participants par séance "
+                                 "(Administration > Paramètres).")
+    return min(rt["max_participants_par_salon"], max(2, besoin))
+
+
+def _sync_rooms(db: Session, c: Classe) -> None:
+    """Répercute les réglages de la classe sur ses séances à venir."""
+    mp = _max_participants(db, c)
+    for r in c.seances:
+        if r.annule or r.meetings:
+            continue
+        r.nom, r.max_participants = c.nom, mp
+        r.enregistrement_auto, r.arriere_plan = c.enregistrement_auto, c.arriere_plan
+
+
+def _add_seance(db: Session, c: Classe, data: SeanceIn) -> Room:
+    rt = get_runtime(db)
+    if data.duree_min > rt["duree_max_heures"] * 60:
+        raise HTTPException(400, f"Durée maximale : {rt['duree_max_heures']} heures.")
+    debut = parse_dt(data.debut)
+    if not debut:
+        raise HTTPException(400, "Indiquez la date et l'heure de chaque séance.")
+    r = Room(nom=c.nom, description=data.titre.strip(), type="programme", debut=debut, duree_min=data.duree_min,
+             owner_id=c.owner_id, salle_attente=False, micros_coupes=True, partage_ecran_tous=False,
+             enregistrement_auto=c.enregistrement_auto, max_participants=_max_participants(db, c),
+             mode_cours=True, arriere_plan=c.arriere_plan)
+    r.owner = c.owner
+    r.classe = c
+    db.add(r)
+    return r
+
+
+def _set_formateurs(db: Session, c: Classe, ids: list[int]) -> None:
+    wanted = []
+    for uid in dict.fromkeys(ids):
+        u = db.get(User, uid)
+        if not u or not u.actif or u.role not in ("formateur", "admin"):
+            raise HTTPException(400, "Un co-formateur doit être un compte actif formateur ou administrateur.")
+        if uid != c.owner_id:
+            wanted.append(uid)
+    c.formateurs = [f for f in c.formateurs if f.user_id in wanted]
+    have = {f.user_id for f in c.formateurs}
+    for uid in wanted:
+        if uid not in have:
+            c.formateurs.append(ClasseFormateur(user_id=uid))
+
+
+def _add_apprenants(db: Session, c: Classe, items: list[ApprenantIn]) -> list[ClasseApprenant]:
+    existing = {(a.email or "").lower() for a in c.apprenants}
+    added = []
+    for it in items:
+        email = it.email.lower()
+        if email in existing:
+            continue
+        u = db.scalar(select(User).where(User.email == email, User.actif.is_(True)))
+        a = ClasseApprenant(email=email, nom=(it.nom.strip() or (u.nom if u else "")), user_id=u.id if u else None)
+        c.apprenants.append(a)
+        existing.add(email)
+        added.append(a)
+    return added
+
+
+@router.get("/classes")
+def my_classes(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """« Mes classes » : celles que j'anime et celles où je suis inscrit (un administrateur voit toutes les classes)."""
+    rows = db.scalars(select(Classe).where(Classe.archivee.is_(False)).order_by(Classe.created_at.desc())).all()
+    out = [classe_resume(db, c, user) for c in rows if is_trainer(user, c) or learner_of(user, c)]
+    return {"peut_creer": user.role in ("formateur", "admin"), "classes": out}
+
+
+@router.post("/classes", status_code=201)
+def create_classe(data: ClasseIn, tasks: BackgroundTasks, user: User = Depends(require_trainer),
+                  db: Session = Depends(get_db)):
+    c = Classe(nom=data.nom.strip(), description=data.description.strip(), owner_id=user.id,
+               seuil_presence=data.seuil_presence, enregistrement_auto=data.enregistrement_auto,
+               arriere_plan=arriere_plans.valider(db, data.arriere_plan))
+    c.owner = user
+    db.add(c)
+    _set_formateurs(db, c, data.formateurs)
+    added = _add_apprenants(db, c, data.apprenants)
+    _max_participants(db, c)  # refuse une classe plus grande que la limite par séance
+    for s in data.seances:
+        _add_seance(db, c, s)
+    log_event(db, "classe", f"{user.nom} a créé la classe « {c.nom} »")
+    db.commit()
+    if added:
+        tasks.add_task(notify_classe, c.id, [a.id for a in added])
+    return classe_formateur(db, c, user)
+
+
+@router.get("/classes/{classe_id}")
+def get_classe(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = load_classe(db, classe_id)
+    if is_trainer(user, c):
+        return classe_formateur(db, c, user)
+    a = learner_of(user, c)
+    if not a:
+        raise HTTPException(404, "Classe introuvable.")
+    if a.user_id is None:
+        a.user_id = user.id  # inscrit par son adresse avant d'avoir un compte
+        db.commit()
+    return classe_apprenant(db, c, a, externe=False)
+
+
+@router.patch("/classes/{classe_id}")
+def update_classe(classe_id: int, data: ClassePatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    for f in ("nom", "description", "seuil_presence", "enregistrement_auto"):
+        v = getattr(data, f)
+        if v is not None:
+            setattr(c, f, v.strip() if isinstance(v, str) else v)
+    if data.arriere_plan is not None:
+        c.arriere_plan = arriere_plans.valider(db, data.arriere_plan)
+    if data.formateurs is not None:
+        _set_formateurs(db, c, data.formateurs)
+    _sync_rooms(db, c)
+    db.commit()
+    return classe_formateur(db, c, user)
+
+
+@router.delete("/classes/{classe_id}")
+async def archive_classe(classe_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    """Archive la classe : les séances à venir sont annulées (les apprenants sont prévenus)."""
+    c = trainer_classe(db, classe_id, user)
+    if any(active_meeting(db, r) for r in c.seances):
+        raise HTTPException(409, "Une séance est en cours : terminez-la avant d'archiver la classe.")
+    annulees = []
+    for r in c.seances:
+        if not r.annule and not r.meetings:
+            r.annule = True
+            if r.debut and r.debut > utcnow():
+                annulees.append(r.id)
+    c.archivee = True
+    log_event(db, "classe", f"{user.nom} a archivé la classe « {c.nom} »")
+    db.commit()
+    for rid in annulees:
+        tasks.add_task(notify_room, rid, "annulation")
+    return {"ok": True}
+
+
+# Séances -----------------------------------------------------------------------------
+
+@router.post("/classes/{classe_id}/seances", status_code=201)
+def add_seances(classe_id: int, data: list[SeanceIn], user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    if not data:
+        raise HTTPException(400, "Aucune séance à ajouter.")
+    for s in data:
+        _add_seance(db, c, s)
+    db.commit()
+    return classe_formateur(db, c, user)
+
+
+@router.patch("/classes/{classe_id}/seances/{room_id}")
+def update_seance(classe_id: int, room_id: int, data: SeancePatch, tasks: BackgroundTasks,
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    r = _seance(db, c, room_id)
+    if r.meetings:
+        raise HTTPException(409, "Cette séance a déjà eu lieu.")
+    before = (r.debut, r.duree_min)
+    if data.titre is not None:
+        r.description = data.titre.strip()
+    if data.duree_min is not None:
+        if data.duree_min > get_runtime(db)["duree_max_heures"] * 60:
+            raise HTTPException(400, "Durée trop longue.")
+        r.duree_min = data.duree_min
+    if data.debut is not None:
+        r.debut = parse_dt(data.debut)
+        r.rappel_envoye = False
+    db.commit()
+    if before != (r.debut, r.duree_min):
+        tasks.add_task(notify_room, r.id, "modification")
+    return classe_formateur(db, c, user)
+
+
+@router.delete("/classes/{classe_id}/seances/{room_id}")
+def cancel_seance(classe_id: int, room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    r = _seance(db, c, room_id)
+    if r.meetings:
+        raise HTTPException(409, "Cette séance a déjà eu lieu : elle reste dans l'historique.")
+    r.annule = True
+    db.commit()
+    if r.debut and r.debut > utcnow():
+        tasks.add_task(notify_room, r.id, "annulation")
+    return classe_formateur(db, c, user)
+
+
+# Apprenants --------------------------------------------------------------------------
+
+@router.post("/classes/{classe_id}/apprenants", status_code=201)
+def add_apprenants(classe_id: int, data: list[ApprenantIn], tasks: BackgroundTasks,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    added = _add_apprenants(db, c, data)
+    _sync_rooms(db, c)
+    if added:
+        log_event(db, "classe", f"{len(added)} apprenant(s) inscrit(s) à « {c.nom} »")
+    db.commit()
+    if added:
+        tasks.add_task(notify_classe, c.id, [a.id for a in added])
+    return classe_formateur(db, c, user)
+
+
+@router.delete("/classes/{classe_id}/apprenants/{apprenant_id}")
+def remove_apprenant(classe_id: int, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Retire l'apprenant : son lien personnel cesse aussitôt de fonctionner."""
+    c = trainer_classe(db, classe_id, user)
+    a = next((x for x in c.apprenants if x.id == apprenant_id), None)
+    if not a:
+        raise HTTPException(404, "Apprenant introuvable.")
+    for corr in db.scalars(select(PresenceCorrection).where(PresenceCorrection.apprenant_id == a.id)):
+        db.delete(corr)
+    c.apprenants.remove(a)
+    db.commit()
+    return classe_formateur(db, c, user)
+
+
+@router.post("/classes/{classe_id}/apprenants/{apprenant_id}/renvoyer")
+def resend_link(classe_id: int, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    a = next((x for x in c.apprenants if x.id == apprenant_id), None)
+    if not a:
+        raise HTTPException(404, "Apprenant introuvable.")
+    notify_classe(c.id, [a.id])
+    db.expire_all()
+    a = db.get(ClasseApprenant, apprenant_id)
+    if not a.notifie_at:
+        raise HTTPException(502, "L'e-mail n'est pas parti : consultez le journal de l'API (meet.mail).")
+    return {"ok": True}
+
+
+# Émargement --------------------------------------------------------------------------
+
+@router.get("/classes/{classe_id}/seances/{room_id}/emargement")
+def get_emargement(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    return {"classe": c.nom, **emargement(db, _seance(db, c, room_id))}
+
+
+@router.put("/classes/{classe_id}/seances/{room_id}/emargement/{apprenant_id}")
+def correct_emargement(classe_id: int, room_id: int, apprenant_id: int, data: CorrectionIn,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    r = _seance(db, c, room_id)
+    if not any(a.id == apprenant_id for a in c.apprenants):
+        raise HTTPException(404, "Apprenant introuvable.")
+    corr = db.scalar(select(PresenceCorrection).where(PresenceCorrection.room_id == r.id,
+                                                      PresenceCorrection.apprenant_id == apprenant_id))
+    if data.statut is None:
+        if corr:
+            db.delete(corr)
+    elif data.statut not in STATUTS:
+        raise HTTPException(400, "Statut attendu : present, partiel ou absent.")
+    elif corr:
+        corr.statut, corr.par, corr.at = data.statut, user.id, utcnow()
+    else:
+        db.add(PresenceCorrection(room_id=r.id, apprenant_id=apprenant_id, statut=data.statut, par=user.id))
+    db.commit()
+    return {"classe": c.nom, **emargement(db, r)}
+
+
+@router.get("/classes/{classe_id}/seances/{room_id}/emargement.csv")
+def emargement_csv(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    e = emargement(db, _seance(db, c, room_id))
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["Classe", "Séance", "Date", "Apprenant", "E-mail", "Accès", "Durée (min)", "Part de la séance (%)",
+                "Statut", "Corrigé"])
+    libelle = {"present": "Présent", "partiel": "Partiel", "absent": "Absent"}
+    for ligne in e["lignes"]:
+        w.writerow([c.nom, f"{e['numero']} {e['titre']}".strip(), (e["debut"] or "")[:10], ligne["nom"], ligne["email"],
+                    "Compte Meet" if ligne["compte"] else "Externe", ligne["duree_min"], ligne["pourcentage"],
+                    libelle[ligne["statut"]], "oui" if ligne["corrige"] else ""])
+    nom = re.sub(r"[^\w-]+", "-", f"emargement-{c.nom}-seance-{e['numero']}").strip("-")
+    return StreamingResponse(iter(["\ufeff" + buf.getvalue()]), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{nom}.csv"'})
+
+
+@router.get("/classes/{classe_id}/seances/{room_id}/presence-direct")
+async def live_presence(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Pendant la séance : apprenants connectés et absents à cet instant."""
+    c = trainer_classe(db, classe_id, user)
+    r = _seance(db, c, room_id)
+    connectes = {p["identity"] for p in await get_livekit().list_participants(r)} if active_meeting(db, r) else set()
+    rows = [{"apprenant_id": a.id, "nom": a.nom or a.email, "externe": a.user_id is None,
+             "connecte": bool(_identities(db, a) & connectes)} for a in c.apprenants]
+    return {"total": len(rows), "connectes": sum(1 for x in rows if x["connecte"]), "apprenants": rows,
+            "seuil": c.seuil_presence}
+
+
+# Supports ----------------------------------------------------------------------------
+
+def supports_dir() -> Path:
+    d = Path(get_settings().data_dir) / "supports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _safe_name(name: str) -> str:
+    name = Path(name or "fichier").name
+    name = re.sub(r"[\x00-\x1f\\/:*?\"<>|]+", "_", name).strip(" .")
+    return (name or "fichier")[:180]
+
+
+@router.post("/classes/{classe_id}/supports", status_code=201)
+async def upload_support(classe_id: int, fichier: UploadFile, seance_id: int | None = Form(default=None),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    if seance_id is not None:
+        _seance(db, c, seance_id)
+    sup = ClasseSupport(classe_id=c.id, room_id=seance_id, nom=_safe_name(fichier.filename),
+                        type=(fichier.content_type or "application/octet-stream")[:120], auteur=user.nom)
+    db.add(sup)
+    db.flush()
+    path = supports_dir() / sup.id
+    size = 0
+    with path.open("wb") as out:
+        while chunk := await fichier.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_SUPPORT:
+                out.close()
+                path.unlink(missing_ok=True)
+                raise HTTPException(413, "Fichier trop lourd : 50 Mo au plus.")
+            out.write(chunk)
+    sup.taille = size
+    db.commit()
+    return _support_out(sup, f"/api/classes/{c.id}/supports/{sup.id}")
+
+
+def _send_support(sup: ClasseSupport) -> FileResponse:
+    path = supports_dir() / sup.id
+    if not path.is_file():
+        raise HTTPException(404, "Le fichier n'est plus sur le serveur.")
+    return FileResponse(path, media_type=sup.type, filename=sup.nom)
+
+
+@router.get("/classes/{classe_id}/supports/{support_id}")
+def download_support(classe_id: int, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = load_classe(db, classe_id)
+    if not (is_trainer(user, c) or learner_of(user, c)):
+        raise HTTPException(404, "Classe introuvable.")
+    sup = db.get(ClasseSupport, support_id)
+    if not sup or sup.classe_id != c.id:
+        raise HTTPException(404, "Support introuvable.")
+    return _send_support(sup)
+
+
+@router.delete("/classes/{classe_id}/supports/{support_id}")
+def delete_support(classe_id: int, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = trainer_classe(db, classe_id, user)
+    sup = db.get(ClasseSupport, support_id)
+    if not sup or sup.classe_id != c.id:
+        raise HTTPException(404, "Support introuvable.")
+    (supports_dir() / sup.id).unlink(missing_ok=True)
+    db.delete(sup)
+    db.commit()
+    return {"ok": True}
+
+
+# Lien personnel d'un apprenant externe --------------------------------------------------
+
+@router.get("/acces-classe/{token}")
+def external_view(token: str, db: Session = Depends(get_db)):
+    a = by_token(db, token)
+    return classe_apprenant(db, a.classe, a, externe=True)
+
+
+@router.post("/acces-classe/{token}/seances/{room_id}/rejoindre")
+def external_join(token: str, room_id: int, db: Session = Depends(get_db)):
+    """Entrée directe dans une séance démarrée : pas de code, pas de salle d'attente."""
+    a = by_token(db, token)
+    r = _seance(db, a.classe, room_id)
+    if not active_meeting(db, r):
+        raise HTTPException(409, "La séance n'a pas encore commencé : le formateur doit la démarrer.")
+    return {"token": make_token(r, a.identity, a.nom or a.email, admin=False), "url": get_settings().ws_url,
+            "salon": room_out(db, r), "externe": True}
+
+
+@router.get("/acces-classe/{token}/supports/{support_id}")
+def external_support(token: str, support_id: str, db: Session = Depends(get_db)):
+    a = by_token(db, token)
+    sup = db.get(ClasseSupport, support_id)
+    if not sup or sup.classe_id != a.classe_id:
+        raise HTTPException(404, "Support introuvable.")
+    return _send_support(sup)
+
+
+@router.get("/acces-classe/{token}/rediffusions/{rec_id}")
+def external_recording(token: str, rec_id: int, db: Session = Depends(get_db)):
+    from .recordings import send_recording
+    a = by_token(db, token)
+    rec = db.get(Recording, rec_id)
+    if not rec or not rec.room or rec.room.classe_id != a.classe_id:
+        raise HTTPException(404, "Enregistrement introuvable.")
+    return send_recording(rec)
+
+
+def purge_supports_orphelins() -> int:
+    """Fichiers de supports sans ligne en base (dépôt interrompu)."""
+    from ..db import SessionLocal
+    db = SessionLocal()
+    try:
+        known = set(db.scalars(select(ClasseSupport.id)))
+    finally:
+        db.close()
+    n = 0
+    for f in supports_dir().iterdir():
+        if f.is_file() and f.name not in known and (time.time() - f.stat().st_mtime) > 3600:
+            f.unlink(missing_ok=True)
+            n += 1
+    return n
+

@@ -7,20 +7,44 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 | `livekit` | Serveur média LiveKit (image officielle, non modifiée) : son, vidéo, partage d'écran |
 | `egress` | Service d'enregistrement LiveKit : produit les fichiers MP4 |
 | `redis` | File de messages entre LiveKit et le service d'enregistrement |
-| `api` | API FastAPI (dossier `backend/`) : comptes, salons, invitations, salle d'attente, enregistrements, administration |
+| `api` | API FastAPI (dossier `backend/`) : comptes, salles de réunions, invitations, salle d'attente, enregistrements, administration |
 | `web` | Caddy : sert l'interface React (dossier `frontend/`), relaie `/api` et `/rtc`, obtient le certificat HTTPS en production |
 
 ## Règles d'accès
 
-- **Membre** : rejoint les réunions auxquelles il est invité. Il ne crée pas de salon et ne démarre pas de réunion.
-- **Organisateur** : crée ses salons, démarre ses réunions, invite, modère. Il ne voit que les salons qu'il a créés.
-- **Administrateur** : voit et gère tous les salons, les comptes et les paramètres.
+- **Membre** : rejoint les réunions auxquelles il est invité. Il ne crée pas de salle de réunion et ne démarre pas de réunion.
+- **Organisateur** : crée ses salles de réunions, démarre ses réunions, invite, modère. Il ne voit que les salles de réunions qu'il a créées.
+- **Formateur** : crée ses classes virtuelles, anime les séances, suit l'assiduité. Il ne voit que les classes qu'il anime (créateur ou co-formateur).
+- **Administrateur** : voit et gère toutes les salles de réunions, les comptes et les paramètres.
 - **Invité externe** : pas de compte. Il reçoit par e-mail un lien et un code d'accès, puis attend en salle d'attente que l'organisateur l'admette.
 - Une réunion ne commence que lorsque l'organisateur (ou un administrateur) la démarre.
 - Les invités sont prévenus par e-mail, avec un fichier d'agenda, lors de la création, d'une modification de date, d'une annulation, par un rappel avant le début, et dès que l'organisateur démarre la réunion (e-mail « La réunion a commencé » avec le lien et le code d'accès ; pas envoyé à celui qui démarre).
-- Un **enregistrement** est téléchargeable par l'organisateur du salon et par les administrateurs pendant **7 jours**. Le fichier est ensuite supprimé du serveur. La durée se règle dans `config/meet.yaml` (section `enregistrements`), 7 jours au maximum.
+- Un **enregistrement** est téléchargeable par l'organisateur de la salle de réunion et par les administrateurs pendant **7 jours**. Le fichier est ensuite supprimé du serveur. La durée se règle dans `config/meet.yaml` (section `enregistrements`), 7 jours au maximum.
 
 Ces règles sont appliquées par l'API, et pas seulement masquées dans l'interface. Les tests automatiques les vérifient (`backend/tests`).
+
+## Classes virtuelles
+
+Menu **Mes classes**. Une classe est créée par un **formateur** ou un **administrateur** ; ses co-formateurs (comptes formateur ou administrateur) la gèrent aussi.
+
+- **Séances** : créées en série (date de début, jours, heure, durée, nombre), puis ajoutées, déplacées ou annulées une à une. Chaque séance est une salle de réunion : démarrage par un formateur, rappel par e-mail, enregistrement, modération.
+- **Apprenants** : un **compte Meet** retrouve la classe dans « Mes classes » ; un **externe** reçoit un **lien personnel** (`/c/…`) : pas de code, pas de salle d'attente, et sa présence est comptée à son nom. Retirer l'apprenant révoque le lien.
+- **Mode cours** (activé dans chaque séance, désactivable pendant la séance) : seuls les formateurs publient caméra, micro et écran. Un apprenant lève la main ; le formateur lui donne la parole (micro et caméra, ou micro seul) puis la reprend. La discussion reste ouverte à tous.
+- **Émargement** : présent à partir du seuil de la classe (75 % par défaut) de la durée réelle de la séance, reconnexions cumulées ; partiel en dessous ; absent sans connexion. Le formateur corrige un statut, exporte le CSV ou imprime la feuille (enregistrable en PDF par le navigateur). Pendant la séance, l'onglet **Présents** montre qui manque.
+- **Supports de cours** : déposés par les formateurs (50 Mo au plus par fichier), téléchargeables par les apprenants pendant toute la classe.
+- **Rediffusions** : si la classe enregistre ses séances (réglage par défaut), chaque apprenant inscrit télécharge la rediffusion pendant la durée de conservation des enregistrements (7 jours), puis le fichier est supprimé.
+- **Archiver** une classe annule ses séances à venir (les apprenants sont prévenus) et coupe les liens personnels.
+
+## Effets de caméra
+
+Flou (léger ou fort) et arrière-plans, choisis dans l'aperçu avant d'entrer et pendant la réunion (bouton à côté de la caméra).
+
+- Le traitement se fait **dans le navigateur** de chaque participant (bibliothèque `@livekit/track-processors`, modèle MediaPipe) : le serveur ne reçoit que l'image déjà traitée, et l'enregistrement montre l'effet.
+- **Administration > Paramètres** : autoriser ou non le flou, le catalogue d'images, l'image personnelle ; activer le flou par défaut pour les invités externes ; ajouter ou retirer les images du catalogue (JPG, PNG ou WebP, 5 Mo au plus).
+- Chaque **salle de réunion** et chaque **classe** propose un arrière-plan par défaut, appliqué à l'arrivée ; chacun peut le changer ou le retirer.
+- **Mon image** reste dans le navigateur du participant : elle n'est jamais envoyée au serveur. Le choix est gardé dans le navigateur pour les réunions suivantes.
+- Navigateurs : les navigateurs récents basés sur Chromium (Chrome, Edge) gèrent les effets. Ailleurs, le menu l'indique et la caméra reste sans effet.
+- Fichiers du modèle : `npm run build` copie le moteur MediaPipe dans `public/mediapipe/` et télécharge le modèle (`selfie_segmenter.tflite`) depuis le serveur de Google. Sans accès Internet à la compilation, le navigateur charge ces fichiers depuis leurs serveurs d'origine.
 
 ## Configuration
 
@@ -42,7 +66,7 @@ En production, Caddy obtient le certificat HTTPS auprès de Let's Encrypt par le
 
 - `config/meet.yaml` (production) et `config/meet.local.yaml` (essai sur le poste) contiennent l'adresse publique (`public_url`, par défaut `https://meet.opendevops-groupe.net`), le compte de messagerie (`smtp`), les limites par défaut et la durée de conservation des enregistrements. **Aucun secret dans ces fichiers.**
 - `.env` contient les secrets : clé de session, clé et secret LiveKit, mot de passe SMTP. Ce fichier est créé par `scripts/generer-secrets`, et il ne doit être ni partagé ni versionné (il est dans `.gitignore`).
-- Les limites (participants par salon, réunions simultanées, durée maximale, salle d'attente obligatoire, rappel) se modifient ensuite dans **Administration > Paramètres**.
+- Les limites (participants par salle de réunion, réunions simultanées, durée maximale, salle d'attente obligatoire, rappel) se modifient ensuite dans **Administration > Paramètres**.
 
 ## Essai sur votre poste Windows
 
@@ -68,8 +92,8 @@ En essai local, les e-mails ne partent pas (`smtp.enabled: false`). Ils sont enr
 ### Scénario de test conseillé
 
 1. Dans **Administration > Comptes**, créez un organisateur et un membre. Ouvrez les e-mails d'activation dans `data\mails\` et choisissez leurs mots de passe, dans une fenêtre de navigation privée.
-2. Connecté en organisateur, créez un salon « Immédiat » et invitez le membre et une adresse externe quelconque. Vérifiez que les deux e-mails d'invitation apparaissent dans `data\mails\`.
-3. Connecté en membre, vérifiez que vous ne voyez que ce salon et que vous ne pouvez pas le démarrer.
+2. Connecté en organisateur, créez une salle de réunion « Immédiat » et invitez le membre et une adresse externe quelconque. Vérifiez que les deux e-mails d'invitation apparaissent dans `data\mails\`.
+3. Connecté en membre, vérifiez que vous ne voyez que cette salle de réunion et que vous ne pouvez pas la démarrer.
 4. En organisateur, cliquez **Démarrer**. Dans une autre fenêtre privée, ouvrez le lien d'invitation, saisissez un nom et le code : l'invité apparaît dans la salle d'attente de l'organisateur, qui l'admet.
 5. Cliquez **Enregistrer**, parlez une minute, puis **Arrêter l'enregistrement**. Au bout de quelques secondes, le fichier apparaît dans **Administration > Historique**, avec le lien de téléchargement et la date d'expiration.
 
@@ -346,9 +370,9 @@ Adaptez l'hôte et le port. Pour le port 465, utilisez `smtplib.SMTP_SSL('…', 
 
 **4. Tester le parcours réel**
 1. Créez un compte de test : l'e-mail d'activation doit arriver.
-2. Créez un salon programmé en invitant une adresse externe à laquelle vous avez accès : l'invitation doit arriver avec le lien, le code et le fichier d'agenda.
-3. Changez l'heure du salon : un e-mail « Réunion modifiée » doit arriver.
-4. Supprimez le salon : un e-mail « Réunion annulée » doit arriver.
+2. Créez une salle de réunion programmée en invitant une adresse externe à laquelle vous avez accès : l'invitation doit arriver avec le lien, le code et le fichier d'agenda.
+3. Changez l'heure de la salle de réunion : un e-mail « Réunion modifiée » doit arriver.
+4. Supprimez la salle de réunion : un e-mail « Réunion annulée » doit arriver.
 
 **Erreurs fréquentes**
 
@@ -367,21 +391,21 @@ Pour l'erreur 553, le mieux est un compte d'envoi propre à Meet, par exemple `m
 
 En attendant, vous pouvez expédier avec l'adresse du compte existant. Les invités verront alors ce domaine comme expéditeur.
 
-**Les invitations d'un salon ne sont pas arrivées**
+**Les invitations d'une salle de réunion ne sont pas arrivées**
 
-Les invitations partent une seule fois, à la création du salon (puis à chaque modification de date, à l'annulation, au rappel et au démarrage de la réunion). Si l'envoi a échoué à ce moment-là, par exemple avant une correction de la section `smtp`, il n'est pas retenté automatiquement.
+Les invitations partent une seule fois, à la création de la salle de réunion (puis à chaque modification de date, à l'annulation, au rappel et au démarrage de la réunion). Si l'envoi a échoué à ce moment-là, par exemple avant une correction de la section `smtp`, il n'est pas retenté automatiquement.
 
-1. Ouvrez le salon, puis **Modifier**. Le bloc « Notification par e-mail » indique « N invité(s) sur N prévenu(s) par e-mail ».
-2. Cliquez **Renvoyer les invitations**, réservé à l'organisateur du salon et aux administrateurs. Le résultat s'affiche en haut de la page.
+1. Ouvrez la salle de réunion, puis **Modifier**. Le bloc « Notification par e-mail » indique « N invité(s) sur N prévenu(s) par e-mail ».
+2. Cliquez **Renvoyer les invitations**, réservé à l'organisateur de la salle de réunion et aux administrateurs. Le résultat s'affiche en haut de la page.
 3. Contrôlez le journal : chaque envoi y laisse une trace.
    ```bash
    docker compose logs --since 5m api 2>&1 | grep -iE 'meet.mail' | tail -10
    ```
-   - `Notification « invitation » du salon N : X invité(s)` : l'envoi est lancé.
+   - `Notification « invitation » de la salle de réunion N : X invité(s)` : l'envoi est lancé.
    - `E-mail envoyé : … -> adresse` : le serveur de messagerie a accepté l'e-mail. S'il n'arrive pas, cherchez dans le courrier indésirable du destinataire.
    - `Échec …` : la raison suit, voir le tableau des erreurs ci-dessus.
 
-Pour voir, directement dans la base, combien d'invités ont été prévenus pour les derniers salons :
+Pour voir, directement dans la base, combien d'invités ont été prévenus pour les dernières salles de réunions :
 ```bash
 docker compose exec api python -c "
 import sqlite3
@@ -389,9 +413,9 @@ db = sqlite3.connect('/data/meet.db')
 for r in db.execute('''select r.id, r.nom, r.type, count(i.id), sum(i.notifie_at is not null)
                        from rooms r left join room_invites i on i.room_id = r.id
                        group by r.id order by r.id desc limit 5'''):
-    print('salon %s « %s » (%s) : %s invité(s), %s notifié(s)' % r)"
+    print('salle de réunion %s « %s » (%s) : %s invité(s), %s notifié(s)' % r)"
 ```
-« 0 invité » signifie que l'adresse n'a pas été ajoutée au salon. Dans le formulaire, elle doit apparaître sous forme de pastille (bouton « Ajouter » ou touche Entrée) avant le clic sur « Créer ».
+« 0 invité » signifie que l'adresse n'a pas été ajoutée à la salle de réunion. Dans le formulaire, elle doit apparaître sous forme de pastille (bouton « Ajouter » ou touche Entrée) avant le clic sur « Créer ».
 
 Attention : `docker compose up -d --force-recreate api`, comme toute recréation du conteneur, efface le journal précédent de l'API. Relevez les lignes d'erreur avant de recréer le conteneur.
 
@@ -417,7 +441,7 @@ Si `docker version` affiche `OS/Arch: windows/amd64` dans la section `Server`, p
 
 ## Exploitation
 
-- **Sauvegarde** : `data/meet.db` (comptes, salons, historique). Les enregistrements sont temporaires et ne se sauvegardent pas.
+- **Sauvegarde** : `data/meet.db` (comptes, salles de réunions, classes, émargements, historique), `data/supports/` (supports de cours) et `data/arriere-plans/` (catalogue d’arrière-plans). Les enregistrements sont temporaires et ne se sauvegardent pas.
 - **Mot de passe oublié** : un administrateur envoie un nouveau lien depuis **Comptes > Actions**. La commande `creer-admin` remet aussi un mot de passe administrateur.
 - **Purge des enregistrements** : automatique, vérifiée chaque minute par l'API.
 - **Tests** : `cd backend && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest`.
@@ -427,4 +451,5 @@ Si `docker version` affiche `OS/Arch: windows/amd64` dans la section `Server`, p
 
 - Pas de chiffrement de bout en bout : il empêcherait l'enregistrement, puisque le serveur ne pourrait plus lire le flux.
 - Pas de relais TURN intégré. Un participant derrière un pare-feu qui bloque l'UDP passe par le port TCP 7881.
-- La base est créée au premier démarrage, sans outil de migration. Une évolution du schéma demandera d'ajouter Alembic.
+- La base est créée au premier démarrage, sans outil de migration. Au démarrage, l'API ajoute les colonnes apparues depuis (par exemple celles des classes virtuelles) ; une évolution plus lourde du schéma demandera d'ajouter Alembic.
+- Classes virtuelles : pas encore de sondages ni d'ateliers en sous-groupes.

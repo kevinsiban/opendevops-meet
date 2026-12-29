@@ -19,11 +19,14 @@ ALL_SOURCES = ["camera", "microphone", "screen_share", "screen_share_audio"]
 def make_token(room: Room, identity: str, name: str, *, admin: bool, ttl_hours: int = 6) -> str:
     s = get_settings()
     sources = ALL_SOURCES if (admin or room.partage_ecran_tous) else AUDIO_VIDEO
+    # Mode cours : un apprenant entre sans pouvoir publier ; le formateur lui donne la parole
+    # (micro, ou micro et caméra) depuis la séance. La discussion et la main levée restent possibles.
+    publier = admin or not room.mode_cours
     grants = api.VideoGrants(
         room_join=True,
         room=room.lk_room,
         room_admin=admin,
-        can_publish=True,
+        can_publish=publier,
         can_subscribe=True,
         can_publish_data=True,
         can_publish_sources=sources,
@@ -63,7 +66,8 @@ class LiveKit:
                 res = await lk.room.list_participants(api.ListParticipantsRequest(room=room.lk_room))
             except api.TwirpError:
                 return []
-            return [{"identity": p.identity, "nom": p.name, "arrivee": p.joined_at} for p in res.participants]
+            return [{"identity": p.identity, "nom": p.name, "arrivee": p.joined_at, "metadata": p.metadata,
+                     "attributes": dict(p.attributes)} for p in res.participants]
 
     async def active_rooms(self) -> dict[str, int]:
         async with self._api() as lk:
@@ -99,6 +103,19 @@ class LiveKit:
                 room=room.lk_room, identity=identity,
                 permission=api.ParticipantPermission(can_subscribe=True, can_publish=True, can_publish_data=True,
                                                      can_update_metadata=True, can_publish_sources=sources)))
+
+    async def set_publish(self, room: Room, identity: str, sources: list[str] | None,
+                          attributes: dict[str, str] | None = None) -> None:
+        """Droits de publication d'un participant : sources (« camera », « microphone »…) ou None
+        pour ne rien publier. Quand un droit est retiré, LiveKit dépublie les pistes concernées."""
+        names = {"camera": api.TrackSource.CAMERA, "microphone": api.TrackSource.MICROPHONE,
+                 "screen_share": api.TrackSource.SCREEN_SHARE, "screen_share_audio": api.TrackSource.SCREEN_SHARE_AUDIO}
+        perm = api.ParticipantPermission(can_subscribe=True, can_publish=bool(sources), can_publish_data=True,
+                                         can_update_metadata=True,
+                                         can_publish_sources=[names[x] for x in (sources or [])])
+        async with self._api() as lk:
+            await lk.room.update_participant(api.UpdateParticipantRequest(
+                room=room.lk_room, identity=identity, permission=perm, attributes=attributes or {}))
 
     def verify_token(self, token: str):
         s = get_settings()

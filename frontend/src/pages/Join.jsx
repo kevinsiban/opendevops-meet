@@ -5,6 +5,10 @@ import { useAuth } from '../auth.jsx';
 import { Marque } from '../components/Layout.jsx';
 import { useConfirm } from '../components/Dialog.jsx';
 import { Apercu, Fin, MeetingRoom, useAppareils } from '../components/Meeting.jsx';
+import { useEffet } from '../effets.js';
+
+// « Kubernetes — administration · séance 4 » pour une séance de classe
+export const titreSalon = (r) => (r?.classe ? `${r.classe.nom} · séance ${r.classe.numero ?? ''}`.trim() : r?.nom);
 
 function Entete({ children }) {
   return <header className="topbar simple"><Marque />{children}</header>;
@@ -38,6 +42,7 @@ export function MemberJoin() {
   const timer = useRef(null);
   const confirm = useConfirm();
   const app = useAppareils({ micOff: room?.micros_coupes });
+  const effet = useEffet({ cle: `salon-${id}`, defaut: room?.arriere_plan || '', attendre: !room });
 
   const charger = () => api.get(`/api/rooms/${id}`).then(setRoom).catch((e) => setErr(e.message));
   useEffect(() => {
@@ -47,7 +52,11 @@ export function MemberJoin() {
 
   const enter = async (e) => {
     e?.preventDefault();
-    if (room.peut_gerer && room.statut !== 'en_cours' && !(await confirm({
+    if (room.peut_gerer && room.statut !== 'en_cours' && !(await confirm(room.classe ? {
+      titre: `Démarrer la séance ${room.classe.numero ?? ''} ?`.replace('  ', ' '),
+      message: `Les apprenants reçoivent un e-mail et entrent directement, en mode cours${room.enregistrement_auto ? ' ; la séance est enregistrée' : ''}.`,
+      confirmer: 'Démarrer la séance',
+    } : {
       titre: `Démarrer « ${room.nom} » ?`,
       message: `La réunion s’ouvre maintenant : ${room.nb_invites ? 'les invités reçoivent un e-mail, les externes entrent après votre accord en salle d’attente.' : 'les participants pourront entrer.'}`,
       confirmer: 'Démarrer la réunion',
@@ -74,30 +83,36 @@ export function MemberJoin() {
 
   if (fin) {
     return (
-      <Fin info={fin} room={room} titre={room?.nom}
+      <Fin info={fin} room={room} titre={titreSalon(room)}
         rejoindre={room?.statut === 'en_cours' ? () => enter() : null}
-        actions={<Link className="btn grand" to="/">Retour à mes salons</Link>}
-        programmer={room?.peut_gerer ? () => nav('/salons/nouveau') : null} />
+        actions={room?.classe
+          ? <Link className="btn grand" to={`/classes/${room.classe.id}`}>Retour à la classe</Link>
+          : <Link className="btn grand" to="/">Retour à mes salles de réunions</Link>}
+        programmer={room?.peut_gerer && !room.classe ? () => nav('/salons/nouveau') : null} />
     );
   }
   if (conn && choices) {
     const badge = !room.peut_gerer ? null
-      : room.organisateur.id === user.id ? 'Vous organisez' : 'Vous gérez cette réunion';
-    return <MeetingRoom conn={conn} title={room.nom} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={quitter} badge={badge} depuis={conn.salon?.en_cours_depuis} />;
+      : room.classe ? 'Vous animez' : room.organisateur.id === user.id ? 'Vous organisez' : 'Vous gérez cette réunion';
+    return <MeetingRoom conn={conn} title={titreSalon(room)} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={quitter} badge={badge} depuis={conn.salon?.en_cours_depuis} effet={effet} />;
   }
-  const libelle = room?.peut_gerer ? (room.statut === 'en_cours' ? 'Rejoindre la réunion' : 'Démarrer la réunion') : 'Rejoindre la réunion';
+  const objet = room?.classe ? 'la séance' : 'la réunion';
+  const libelle = room?.peut_gerer && room.statut !== 'en_cours' ? `Démarrer ${objet}` : `Rejoindre ${objet}`;
   return (
     <div className="prejoin-page">
-      <Entete><Link className="btn" to="/">Mes salons</Link></Entete>
+      <Entete>{room?.classe
+        ? <Link className="btn" to={`/classes/${room.classe.id}`}>Ma classe</Link>
+        : <Link className="btn" to="/">Mes salles de réunions</Link>}</Entete>
       <main className="prejoin">
-        {room ? <Apercu app={app} nom={nom} /> : <div className="waiting"><div className="spinner" /></div>}
+        {room ? <Apercu app={app} nom={nom} effet={effet} /> : <div className="waiting"><div className="spinner" /></div>}
         <form className="prejoin-carte" onSubmit={enter}>
           {err && <div className="error" role="alert">{err}</div>}
           {room && <>
             <div className="prejoin-tete">
-              <span className="eyebrow">{room.peut_gerer ? 'Vous organisez' : 'Invitation'}</span>
-              <h1>{room.nom}</h1>
+              <span className="eyebrow">{room.classe ? (room.peut_gerer ? 'Vous animez' : 'Classe virtuelle') : room.peut_gerer ? 'Vous organisez' : 'Invitation'}</span>
+              <h1>{titreSalon(room)}</h1>
               <p>{quand({ ...room, organisateur: room.organisateur.nom })}</p>
+              {room.classe && room.mode_cours && <p className="help">Mode cours : {room.peut_gerer ? 'les apprenants lèvent la main, vous leur donnez la parole.' : 'votre micro et votre caméra restent coupés ; levez la main pour demander la parole.'}</p>}
             </div>
             {(room.statut === 'en_cours' || !room.peut_gerer) && <EtatReunion demarre={room.statut === 'en_cours'} presents={room.nb_presents} />}
             {room.description && <p className="prejoin-desc">{room.description}</p>}
@@ -107,7 +122,7 @@ export function MemberJoin() {
             {waitStart
               ? <div className="notice">La réunion n’a pas encore commencé. Vous entrerez automatiquement dès que l’organisateur l’aura démarrée.</div>
               : <button className="btn primary block grand" disabled={nom.trim().length < 2}>{libelle}</button>}
-            {room.peut_gerer && (
+            {room.peut_gerer && !room.classe && (
               <div className="prejoin-lien">
                 <span>Lien pour les invités externes</span>
                 <span className="readonly">{room.lien}</span>
@@ -135,6 +150,7 @@ export function GuestJoin() {
   const [fin, setFin] = useState(null);
   const poll = useRef(null);
   const app = useAppareils({ micOff: true });
+  const effet = useEffet({ cle: `invitation-${token}`, defaut: info?.arriere_plan || '', externe: true, attendre: !info });
 
   const charger = () => api.get(`/api/invitation/${token}`).then((i) => {
     if (i.compte) nav(`/reunion/${i.compte.room_id}`, { replace: true });
@@ -167,7 +183,7 @@ export function GuestJoin() {
 
   if (state === 'reunion') {
     return <MeetingRoom conn={conn} title={info.nom} manage={false} choices={choices} depuis={conn.salon?.en_cours_depuis}
-      onLeave={(i) => { setFin(i); setState('fini'); charger(); }} />;
+      effet={effet} onLeave={(i) => { setFin(i); setState('fini'); charger(); }} />;
   }
   if (state === 'fini') {
     return <Fin info={fin} titre={info.nom} organisateur={info.organisateur} invite
@@ -179,7 +195,7 @@ export function GuestJoin() {
     <div className="prejoin-page">
       <Entete />
       <main className="prejoin">
-        {info ? <Apercu app={app} nom={nom} /> : <div className="waiting">{!err && <div className="spinner" />}</div>}
+        {info ? <Apercu app={app} nom={nom} effet={effet} /> : <div className="waiting">{!err && <div className="spinner" />}</div>}
         <form className="prejoin-carte" onSubmit={ask}>
           {err && <div className="error" role="alert">{err}</div>}
           {info && <>

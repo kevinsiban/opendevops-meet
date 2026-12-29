@@ -41,6 +41,7 @@ def info(token: str, db: Session = Depends(get_db), user: User | None = Depends(
         "nom": room.nom, "description": room.description, "organisateur": room.owner.nom,
         "debut": iso(room.debut), "duree_min": room.duree_min, "statut": room_status(db, room),
         "demarre": m is not None, "nb_presents": len([p for p in m.presences if not p.depart]) if m else 0,
+        "arriere_plan": room.arriere_plan or "",
         # un membre connecté et invité (ou l'organisateur) passe par son compte, sans code
         "compte": ({"room_id": room.id, "gerer": can_manage(user, room)}
                    if user and (can_manage(user, room) or is_invited(user, room)) else None),
@@ -80,7 +81,8 @@ def _status(db: Session, room: Room, entry: WaitingEntry) -> dict:
     if entry.statut == "admis" and m and m.id == entry.meeting_id:
         identity = f"invite-{entry.id}-{new_token(4)}"
         return {"statut": "admis", "ticket": entry.ticket, "token": make_token(room, identity, entry.nom, admin=False),
-                "url": get_settings().ws_url, "salon": {"en_cours_depuis": iso(m.debut)}}
+                "url": get_settings().ws_url, "salon": {"en_cours_depuis": iso(m.debut), "arriere_plan": room.arriere_plan or "",
+                                                        "mode_cours": bool(room.mode_cours)}, "externe": True}
     if entry.statut == "attente" and m and m.id == entry.meeting_id:
         return {"statut": "attente", "ticket": entry.ticket}
     return {"statut": "refuse", "ticket": entry.ticket}
