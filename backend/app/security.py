@@ -80,9 +80,10 @@ def require_organizer(user: User = Depends(current_user)) -> User:
 
 
 def require_trainer(user: User = Depends(current_user)) -> User:
-    if user.role not in ("formateur", "admin"):
+    # Organisateurs et formateurs créent et animent leurs classes virtuelles (comme leurs salles de réunions).
+    if user.role not in ("organisateur", "formateur", "admin"):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Seuls les formateurs et les administrateurs créent des classes.")
+                            "Seuls les organisateurs, les formateurs et les administrateurs créent des classes.")
     return user
 
 

@@ -308,7 +308,7 @@ def inscription_classe(classe, a) -> bool:
 
 ROLES = {
     "membre": "Membre : rejoint les réunions auxquelles il est invité",
-    "organisateur": "Organisateur : crée ses salles de réunions, démarre ses réunions, invite",
+    "organisateur": "Organisateur : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses séances, invite",
     "formateur": "Formateur : crée ses classes virtuelles, anime les séances, suit l’assiduité",
     "admin": "Administrateur : gère les salles de réunions, les comptes et les paramètres",
 }

@@ -13,7 +13,7 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 ## Règles d'accès
 
 - **Membre** : rejoint les réunions auxquelles il est invité. Il ne crée pas de salle de réunion et ne démarre pas de réunion.
-- **Organisateur** : crée ses salles de réunions, démarre ses réunions, invite, modère. Il ne voit que les salles de réunions qu'il a créées.
+- **Organisateur** : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses séances, invite, modère. Il ne voit que les salles de réunions qu'il a créées et les classes qu'il anime (créateur ou co-formateur).
 - **Formateur** : crée ses classes virtuelles, anime les séances, suit l'assiduité. Il ne voit que les classes qu'il anime (créateur ou co-formateur).
 - **Administrateur** : voit et gère toutes les salles de réunions, les comptes et les paramètres.
 - **Invité externe** : pas de compte. Il reçoit par e-mail un lien et un code d'accès, puis attend en salle d'attente que l'organisateur l'admette.

@@ -339,7 +339,7 @@ def _set_formateurs(db: Session, c: Classe, ids: list[int]) -> None:
     wanted = []
     for uid in dict.fromkeys(ids):
         u = db.get(User, uid)
-        if not u or not u.actif or u.role not in ("formateur", "admin"):
+        if not u or not u.actif or u.role not in ("organisateur", "formateur", "admin"):
             raise HTTPException(400, "Un co-formateur doit être un compte actif formateur ou administrateur.")
         if uid != c.owner_id:
             wanted.append(uid)
@@ -370,7 +370,7 @@ def my_classes(user: User = Depends(current_user), db: Session = Depends(get_db)
     """« Mes classes » : celles que j'anime et celles où je suis inscrit (un administrateur voit toutes les classes)."""
     rows = db.scalars(select(Classe).where(Classe.archivee.is_(False)).order_by(Classe.created_at.desc())).all()
     out = [classe_resume(db, c, user) for c in rows if is_trainer(user, c) or learner_of(user, c)]
-    return {"peut_creer": user.role in ("formateur", "admin"), "classes": out}
+    return {"peut_creer": user.role in ("organisateur", "formateur", "admin"), "classes": out}
 
 
 @router.post("/classes", status_code=201)

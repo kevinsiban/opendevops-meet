@@ -73,7 +73,7 @@ export default function ClasseForm() {
 
   const set = (k, v) => setC((x) => ({ ...x, [k]: v }));
   const seances = useMemo(() => calendrier(rythme).filter((d) => !retirees.includes(d)), [rythme, retirees]);
-  const formateursPossibles = annuaire.filter((u) => ['formateur', 'admin'].includes(u.role) && u.id !== user.id);
+  const formateursPossibles = annuaire.filter((u) => ['organisateur', 'formateur', 'admin'].includes(u.role) && u.id !== user.id);
 
   const addApprenant = () => {
     const lignes = ajout.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);

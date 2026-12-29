@@ -24,9 +24,9 @@ def externe(classe):
 
 # --- Droits ---------------------------------------------------------------------------
 
-def test_seuls_formateurs_et_admins_creent_une_classe(app_ctx):
-    for who in ("membre", "orga"):
-        assert app_ctx["client"](who).post("/api/classes", json={"nom": "Essai"}).status_code == 403
+def test_seuls_organisateurs_formateurs_et_admins_creent_une_classe(app_ctx):
+    assert app_ctx["client"]("membre").post("/api/classes", json={"nom": "Essai"}).status_code == 403
+    assert app_ctx["client"]("orga").post("/api/classes", json={"nom": "Essai orga"}).status_code == 201
     assert app_ctx["client"]("admin").post("/api/classes", json={"nom": "Essai admin"}).status_code == 201
     c = new_classe(app_ctx["client"]("formateur"))
     assert c["role"] == "formateur" and c["indicateurs"]["comptes"] == 1 and c["indicateurs"]["externes"] == 1
@@ -292,3 +292,24 @@ def test_webhook_compte_la_presence_d_un_externe(app_ctx):
         assert anon.post("/api/livekit/webhook", content=raw, headers={"Authorization": tok}).status_code == 200
     e = f.get(f"/api/classes/{c['id']}/seances/{seance}/emargement").json()
     assert next(x for x in e["lignes"] if x["apprenant_id"] == ext["id"])["statut"] in ("partiel", "present")
+
+
+def test_organisateur_voit_ses_classes_et_ses_salles(app_ctx):
+    """Un organisateur crée et anime ses classes virtuelles, et garde ses salles de réunions ; il ne voit pas celles
+    des autres organisateurs."""
+    o = app_ctx["client"]("orga")
+    salle = o.post("/api/rooms", json={"nom": "Point hebdo", "type": "permanent"})
+    assert salle.status_code in (200, 201)
+    c = new_classe(o)
+    assert c["role"] == "formateur"
+    vue = o.get("/api/classes").json()
+    assert vue["peut_creer"] is True and [x["id"] for x in vue["classes"]] == [c["id"]]
+    assert [r["nom"] for r in o.get("/api/rooms").json()] == ["Point hebdo"]       # séances de classe à part
+    tok = o.post(f"/api/rooms/{c['seances'][0]['id']}/start").json()["token"]
+    assert grants(tok)["roomAdmin"] is True
+    o2 = app_ctx["client"]("orga2")
+    assert o2.get("/api/classes").json()["classes"] == [] and o2.get("/api/rooms").json() == []
+    assert o2.get(f"/api/classes/{c['id']}").status_code == 404
+    # un organisateur peut être co-formateur
+    c2 = new_classe(app_ctx["client"]("formateur"), formateurs=[app_ctx["ids"]["orga2"]])
+    assert [x["id"] for x in o2.get("/api/classes").json()["classes"]] == [c2["id"]]

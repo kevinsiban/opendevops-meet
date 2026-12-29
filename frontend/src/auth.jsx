@@ -39,6 +39,6 @@ export function RequireAuth({ children, role }) {
   if (!user) return <Navigate to={`/connexion?suite=${encodeURIComponent(loc.pathname)}`} replace />;
   if (role === 'admin' && user.role !== 'admin') return <Navigate to="/" replace />;
   if (role === 'organisateur' && !['organisateur', 'admin'].includes(user.role)) return <Navigate to="/" replace />;
-  if (role === 'formateur' && !['formateur', 'admin'].includes(user.role)) return <Navigate to="/classes" replace />;
+  if (role === 'formateur' && !['organisateur', 'formateur', 'admin'].includes(user.role)) return <Navigate to="/classes" replace />;
   return children;
 }
