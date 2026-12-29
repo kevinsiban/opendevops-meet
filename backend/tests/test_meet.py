@@ -576,3 +576,40 @@ def test_autoriser_le_partage_d_ecran_a_un_participant(app_ctx):
     assert orga.post(f"/api/rooms/{room['id']}/participants/u4/retirer-ecran").status_code == 200
     assert app_ctx["fake"].muted == ["ecran:u4:True", "ecran:u4:False"]
     assert membre.post(f"/api/rooms/{room['id']}/participants/u4/autoriser-ecran").status_code == 404
+
+
+def test_suppression_definitive_d_une_salle_de_reunion(app_ctx):
+    """Organisateur ou administrateur : la salle et tout ce qui s'y rattache sont effacés, fichiers compris ;
+    refus pendant une réunion en cours ; une séance de classe se supprime depuis sa classe."""
+    from app.db import Meeting, Recording, Room, RoomInvite, SessionLocal
+    orga, admin, anon = app_ctx["client"]("orga"), app_ctx["client"]("admin"), app_ctx["client"]()
+    room = new_room(orga, type="permanent", debut=None)
+    garde = new_room(orga, nom="Salle conservée")
+    orga.post(f"/api/rooms/{room['id']}/start")
+    orga.post(f"/api/rooms/{room['id']}/recording/start")
+    assert orga.delete(f"/api/rooms/{room['id']}").status_code == 409              # réunion en cours
+    orga.post(f"/api/rooms/{room['id']}/recording/stop")
+    orga.post(f"/api/rooms/{room['id']}/end")
+    video = app_ctx["tmp"] / "recordings" / "salle-a-effacer.mp4"
+    video.write_bytes(b"video")
+    _egress_ended(anon, "EG_1", "salle-a-effacer.mp4")
+    assert app_ctx["client"]("orga2").delete(f"/api/rooms/{room['id']}").status_code == 404
+    assert app_ctx["client"]("membre").delete(f"/api/rooms/{room['id']}").status_code == 404
+
+    assert orga.delete(f"/api/rooms/{room['id']}").json() == {"ok": True}
+    assert not video.exists()
+    assert orga.get(f"/api/rooms/{room['id']}").status_code == 404
+    assert anon.get(f"/api/guest/{room['lien'].rsplit('/', 1)[1]}").status_code in (404, 410)
+    db = SessionLocal()
+    try:
+        assert db.get(Room, room["id"]) is None
+        assert db.query(Meeting).filter(Meeting.room_id == room["id"]).count() == 0
+        assert db.query(Recording).count() == 0
+        assert db.query(RoomInvite).filter(RoomInvite.room_id == room["id"]).count() == 0
+        assert db.get(Room, garde["id"]) is not None
+    finally:
+        db.close()
+    # réunion programmée à venir : les invités sont prévenus ; l'administrateur supprime la salle d'un autre
+    assert admin.delete(f"/api/rooms/{garde['id']}").status_code == 200
+    assert sum(1 for x in mails(app_ctx["tmp"]) if x["Subject"].startswith("Réunion annulée")) == 2
+    assert [r["id"] for r in admin.get("/api/admin/rooms").json()] == []

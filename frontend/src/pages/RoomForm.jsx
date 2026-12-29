@@ -94,7 +94,7 @@ export default function RoomForm({ adminBack = false }) {
   const remove = async () => {
     const ok = await confirm({
       titre: `Supprimer « ${room.nom} » ?`,
-      message: room.invites.length ? 'Les invités d’une réunion à venir recevront un e-mail d’annulation. Cette action est définitive.' : 'Cette action est définitive.',
+      message: 'La salle et tout ce qui s’y rattache sont effacés : réunions passées, présences, enregistrements et fichiers partagés. ' + (room.invites.length ? 'Les invités d’une réunion à venir recevront un e-mail d’annulation. ' : '') + 'Cette action ne peut pas être annulée.',
       confirmer: 'Supprimer la salle de réunion', danger: true,
     });
     if (!ok) return;

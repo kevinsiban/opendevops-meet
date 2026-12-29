@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -13,11 +14,14 @@ from ..common import active_meeting, get_runtime, parse_dt, room_out, room_statu
 from ..config import get_settings
 from ..db import (Meeting, Room, RoomInvite, User, WaitingEntry, get_db,
                   log_event, utcnow)
+from ..effacement import effacer_salle
 from ..livekit_client import get_livekit, make_token
 from ..notify import notify_room
 from .recordings import start_for, stop_for
 from ..security import can_manage, can_see, current_user, is_invited, require_organizer
 from . import arriere_plans
+
+log = logging.getLogger("meet.rooms")
 
 router = APIRouter(prefix="/api", tags=["salons"])
 
@@ -201,20 +205,32 @@ def resend_invitations(room_id: int, user: User = Depends(current_user), db: Ses
 
 
 @router.delete("/rooms/{room_id}")
-async def cancel_room(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+async def delete_room(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
                       db: Session = Depends(get_db)):
+    """Supprime définitivement la salle de réunion : son organisateur ou un administrateur. Elle disparaît aussitôt
+    (annulée, liens d'invitation désactivés) ; ensuite, en tâche de fond, les invités d'une réunion à venir sont
+    prévenus, puis la salle est effacée avec ses réunions, présences, enregistrements et fichiers partagés
+    (fichiers compris). Refusé pendant une réunion en cours. Une séance de classe se supprime depuis sa classe."""
     room = managed_room(db, room_id, user)
-    m = active_meeting(db, room)
-    if m:
-        await get_livekit().delete_room(room)
-        m.fin = utcnow()
-    notify = room.debut is not None and room.debut > utcnow() and not room.meetings
+    if room.classe_id is not None:
+        raise HTTPException(400, "C'est une séance de classe : supprimez-la depuis la classe.")
+    if active_meeting(db, room):
+        raise HTTPException(409, "Une réunion est en cours : terminez-la avant de supprimer la salle de réunion.")
+    notify = bool(room.invites) and room.debut is not None and room.debut > utcnow() and not room.meetings
     room.annule = True
     log_event(db, "salon", f"{user.nom} a supprimé la salle de réunion « {room.nom} »")
     db.commit()
-    if notify and room.invites:
-        tasks.add_task(notify_room, room.id, "annulation")
+    tasks.add_task(_annoncer_puis_effacer, room.id, notify)
     return {"ok": True}
+
+
+def _annoncer_puis_effacer(room_id: int, notify: bool) -> None:
+    if notify:
+        try:
+            notify_room(room_id, "annulation")
+        except Exception:  # noqa: BLE001 — une annonce en échec n'empêche pas la suppression
+            log.exception("Annonce d'annulation de la salle de réunion %s", room_id)
+    effacer_salle(room_id)
 
 
 def _token_response(db: Session, room: Room, identity: str, name: str, admin: bool) -> dict:

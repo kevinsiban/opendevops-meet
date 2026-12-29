@@ -17,7 +17,6 @@ import csv
 import io
 import logging
 import re
-import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -32,8 +31,8 @@ from sqlalchemy.orm import Session
 from ..common import active_meeting, get_runtime, iso, parse_dt, room_out, room_status, seance_numero
 from ..config import get_settings
 from ..db import (Classe, ClasseApprenant, ClasseFormateur, ClasseSupport,
-                  PresenceCorrection, Recording, Room, SessionLocal, SharedFile, User, WaitingEntry,
-                  get_db, log_event, utcnow)
+                  PresenceCorrection, Recording, Room, SessionLocal, User, get_db, log_event, utcnow)
+from ..effacement import effacer_seance
 from ..livekit_client import get_livekit, make_token
 from ..notify import notify_classe, notify_room
 from ..security import current_user, is_trainer, learner_of, require_trainer
@@ -485,8 +484,6 @@ def _annoncer_puis_effacer(classe_id: int, annulees: list[int]) -> None:
 
 def effacer_classe(classe_id: int) -> None:
     """Efface la classe et tout ce qui s'y rattache, fichiers compris (voir delete_classe)."""
-    from .files import files_dir
-    dossier_rec = Path(get_settings().recordings.dossier)
     db = SessionLocal()
     try:
         c = db.get(Classe, classe_id)
@@ -498,17 +495,7 @@ def effacer_classe(classe_id: int) -> None:
             db.delete(sup)
         db.flush()
         for r in list(c.seances):
-            for rec in db.scalars(select(Recording).where(Recording.room_id == r.id)).all():
-                if rec.fichier:
-                    (dossier_rec / rec.fichier).unlink(missing_ok=True)
-                db.delete(rec)
-            for m in r.meetings:
-                shutil.rmtree(files_dir() / str(m.id), ignore_errors=True)
-            for modele in (SharedFile, WaitingEntry, PresenceCorrection):
-                for x in db.scalars(select(modele).where(modele.room_id == r.id)).all():
-                    db.delete(x)
-            db.flush()
-            db.delete(r)          # invitations, réunions et présences : en cascade
+            effacer_seance(db, r)
         db.flush()
         db.delete(c)              # formateurs et apprenants : en cascade
         db.commit()

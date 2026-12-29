@@ -2,12 +2,26 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, fmt } from '../api.js';
 import { StatusBadge } from '../components/Layout.jsx';
+import { useConfirm } from '../components/Dialog.jsx';
 
 export default function AdminRooms() {
   const [rooms, setRooms] = useState([]);
   const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
   const nav = useNavigate();
-  useEffect(() => { api.get('/api/admin/rooms').then(setRooms).catch((e) => setErr(e.message)); }, []);
+  const confirm = useConfirm();
+  const charger = () => api.get('/api/admin/rooms').then(setRooms).catch((e) => setErr(e.message));
+  useEffect(() => { charger(); }, []);
+  // Suppression définitive (impossible pendant une réunion en cours : le bouton est alors masqué)
+  const supprimer = async (r) => {
+    if (!(await confirm({
+      titre: `Supprimer « ${r.nom} » ?`,
+      message: 'La salle et tout ce qui s’y rattache sont effacés : réunions passées, présences, enregistrements et fichiers partagés. ' + (r.nb_invites ? 'Les invités d’une réunion à venir recevront un e-mail d’annulation. ' : '') + 'Cette action ne peut pas être annulée.',
+      confirmer: 'Supprimer la salle de réunion', danger: true
+    }))) return;
+    setErr(''); setOk('');
+    try { await api.del(`/api/rooms/${r.id}`); setOk(`Salle de réunion « ${r.nom} » supprimée.`); charger(); } catch (e) { setErr(e.message); }
+  };
 
   return (
     <>
@@ -16,6 +30,7 @@ export default function AdminRooms() {
         <Link to="/admin/salons/nouveau" className="btn primary">+ Créer une salle de réunion</Link>
       </div>
       {err && <div className="error">{err}</div>}
+      {ok && <div className="notice" role="status">{ok}</div>}
       <section className="card flush">
         <table className="t">
           <thead><tr><th>Salle de réunion</th><th>Statut</th><th>Quand</th><th>Organisateur</th><th>Invités</th><th>Actions</th></tr></thead>
@@ -31,6 +46,7 @@ export default function AdminRooms() {
                 <td><div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn small" onClick={() => nav(`/admin/salons/${r.id}/modifier`)}>Modifier</button>
                   <button className="btn small primary" onClick={() => nav(`/reunion/${r.id}`)}>{r.statut === 'en_cours' ? 'Gérer' : 'Démarrer'}</button>
+                  {r.statut !== 'en_cours' && <button className="btn small danger" onClick={() => supprimer(r)}>Supprimer</button>}
                 </div></td>
               </tr>
             ))}
