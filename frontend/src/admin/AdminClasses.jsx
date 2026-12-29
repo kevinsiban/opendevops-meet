@@ -1,13 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, fmt } from '../api.js';
+import { useConfirm } from '../components/Dialog.jsx';
 
 // Administration : toutes les classes virtuelles, quel que soit leur formateur
 export default function AdminClasses() {
   const [classes, setClasses] = useState(null);
   const [err, setErr] = useState('');
   const nav = useNavigate();
-  useEffect(() => { api.get('/api/classes').then((d) => setClasses(d.classes)).catch((e) => setErr(e.message)); }, []);
+  const confirm = useConfirm();
+  const charger = () => api.get('/api/classes').then((d) => setClasses(d.classes)).catch((e) => setErr(e.message));
+  useEffect(() => { charger(); }, []);
+  const supprimer = async (c) => {
+    if (!(await confirm({
+      titre: `Supprimer définitivement « ${c.nom} » ?`,
+      message: 'La classe et tout ce qui s’y rattache sont effacés : séances, apprenants, émargement, supports et rediffusions. Les apprenants des séances à venir sont prévenus par e-mail. Cette action ne peut pas être annulée.',
+      confirmer: 'Supprimer définitivement', danger: true
+    }))) return;
+    setErr('');
+    try { await api.del(`/api/classes/${c.id}/definitivement`); charger(); } catch (e) { setErr(e.message); }
+  };
 
   return (
     <>
@@ -31,6 +43,7 @@ export default function AdminClasses() {
                 <td><div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn small" onClick={() => nav(`/classes/${c.id}/modifier`)}>Modifier</button>
                   <button className="btn small primary" onClick={() => nav(`/classes/${c.id}`)}>Ouvrir</button>
+                  {c.peut_supprimer && <button className="btn small danger" onClick={() => supprimer(c)}>Supprimer</button>}
                 </div></td>
               </tr>
             ))}

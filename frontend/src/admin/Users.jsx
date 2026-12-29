@@ -23,6 +23,22 @@ export default function Users() {
   const [ok, setOk] = useState('');
 
   const load = () => api.get('/api/admin/users').then(setUsers).catch((e) => setErr(e.message));
+  // Suppression définitive : ses salles de réunions et ses classes passent à l'administrateur connecté
+  const supprimer = async (u) => {
+    if (!(await confirm({
+      titre: `Supprimer le compte de ${u.nom} ?`,
+      message: `${u.email} ne pourra plus se connecter et le compte est effacé. Ses salles de réunions et ses classes virtuelles vous sont transférées (réunions, enregistrements et apprenants conservés). Ses inscriptions comme apprenant restent valables par son adresse e-mail. Cette action ne peut pas être annulée : pour une interruption temporaire, désactivez plutôt le compte.`,
+      confirmer: 'Supprimer le compte', danger: true
+    }))) return;
+    setErr('');
+    try {
+      const r = await api.del(`/api/admin/users/${u.id}`);
+      const repris = [r.salles_reprises && `${r.salles_reprises} salle${r.salles_reprises > 1 ? 's' : ''} de réunions`,
+        r.classes_reprises && `${r.classes_reprises} classe${r.classes_reprises > 1 ? 's' : ''}`].filter(Boolean);
+      flash(`Compte de ${u.nom} supprimé.${repris.length ? ` Repris par vous : ${repris.join(' et ')}.` : ''}`);
+      load();
+    } catch (ex) { setErr(ex.message); }
+  };
   useEffect(() => { load(); }, []);
 
   const shown = useMemo(() => users.filter((u) => `${u.nom} ${u.identifiant} ${u.email}`.toLowerCase().includes(q.toLowerCase())), [users, q]);
@@ -86,6 +102,7 @@ export default function Users() {
                         if (a === 'lien') resend(u);
                         if (a === 'off') confirm({ titre: `Désactiver le compte de ${u.nom} ?`, message: 'La personne ne pourra plus se connecter. Ses salles de réunions et l’historique sont conservés ; vous pourrez réactiver le compte plus tard.', confirmer: 'Désactiver', danger: true })
                           .then((ok) => ok && patch(u, { actif: false }, 'Compte désactivé.'));
+                        if (a === 'del') supprimer(u);
                         if (a === 'on') confirm({ titre: `Réactiver le compte de ${u.nom} ?`, message: 'La personne pourra de nouveau se connecter avec son mot de passe.', confirmer: 'Réactiver' })
                           .then((ok) => ok && patch(u, { actif: true }, 'Compte réactivé.')); }}>
                       <option value="">Actions…</option>
@@ -93,6 +110,7 @@ export default function Users() {
                       {u.statut !== 'desactive' && <option value="lien">{u.statut === 'invitation' ? 'Renvoyer l’invitation' : 'Envoyer un lien de mot de passe'}</option>}
                       {u.id !== me.id && u.statut !== 'desactive' && <option value="off">Désactiver</option>}
                       {u.statut === 'desactive' && <option value="on">Réactiver</option>}
+                      {u.id !== me.id && <option value="del">Supprimer le compte</option>}
                     </select>
                   </td>
                 </tr>

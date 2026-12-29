@@ -313,3 +313,106 @@ def test_organisateur_voit_ses_classes_et_ses_salles(app_ctx):
     # un organisateur peut être co-formateur
     c2 = new_classe(app_ctx["client"]("formateur"), formateurs=[app_ctx["ids"]["orga2"]])
     assert [x["id"] for x in o2.get("/api/classes").json()["classes"]] == [c2["id"]]
+
+
+def test_suppression_definitive_d_une_classe(app_ctx):
+    """Créateur ou administrateur : la classe et tout ce qui s'y rattache sont effacés, fichiers compris ; les
+    apprenants des séances à venir sont prévenus ; les co-formateurs ne peuvent qu'archiver."""
+    from app.db import (Classe, ClasseApprenant, ClasseSupport, Meeting, Recording, Room, SessionLocal)
+    f, anon = app_ctx["client"]("formateur"), app_ctx["client"]()
+    c = new_classe(f, formateurs=[app_ctx["ids"]["formateur2"]])
+    garde = new_classe(f, nom="Classe conservée")
+    seance = c["seances"][0]["id"]
+    assert f.post(f"/api/classes/{c['id']}/supports", files={"fichier": ("cours.pdf", b"%PDF-1.4", "application/pdf")},
+                  data={"seance_id": str(seance)}).status_code == 201
+    f.post(f"/api/rooms/{seance}/start")
+    # séance en cours : refus
+    assert f.delete(f"/api/classes/{c['id']}/definitivement").status_code == 409
+    f.post(f"/api/rooms/{seance}/end")
+    video = app_ctx["tmp"] / "recordings" / "seance-a-effacer.mp4"
+    video.write_bytes(b"video")
+    _egress_ended(anon, "EG_1", "seance-a-effacer.mp4")
+    supports = list((app_ctx["tmp"] / "supports").iterdir())
+    assert supports and video.exists()
+    vue = f.get(f"/api/classes/{c['id']}").json()
+    assert vue["peut_supprimer"] is True
+    f2 = app_ctx["client"]("formateur2")
+    assert f2.get(f"/api/classes/{c['id']}").json()["peut_supprimer"] is False
+    assert f2.delete(f"/api/classes/{c['id']}/definitivement").status_code == 403
+    assert app_ctx["client"]("membre").delete(f"/api/classes/{c['id']}/definitivement").status_code == 404
+    token = externe(c)["lien"].rsplit("/c/", 1)[1]
+    annulations = lambda: [m["To"] for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("Séance annulée")]  # noqa: E731
+    avant = annulations()
+
+    assert f.delete(f"/api/classes/{c['id']}/definitivement").json() == {"ok": True}
+    # séance 2 à venir : annulation annoncée aux 2 apprenants
+    assert avant == [] and sorted(annulations()) == ["membre@opendevops-groupe.net", "stagiaire@client.example"]
+    assert f.get(f"/api/classes/{c['id']}").status_code == 404
+    assert anon.get(f"/api/acces-classe/{token}").status_code == 404
+    assert not video.exists() and not any(p.exists() for p in supports)
+    db = SessionLocal()
+    try:
+        assert db.get(Classe, c["id"]) is None
+        assert db.query(Room).filter(Room.classe_id == c["id"]).count() == 0
+        assert db.query(ClasseApprenant).filter(ClasseApprenant.classe_id == c["id"]).count() == 0
+        assert db.query(ClasseSupport).count() == 0 and db.query(Recording).count() == 0
+        assert db.query(Meeting).count() == 0
+        assert db.get(Classe, garde["id"]) is not None          # l'autre classe est intacte
+    finally:
+        db.close()
+    # administrateur : supprime la classe d'un autre
+    assert app_ctx["client"]("admin").delete(f"/api/classes/{garde['id']}/definitivement").status_code == 200
+    assert f.get("/api/classes").json()["classes"] == []
+
+
+def test_suppression_d_un_compte(app_ctx):
+    """Administrateur uniquement ; ses salles et classes passent à l'administrateur ; ses inscriptions restent
+    valables par e-mail ; jamais son propre compte ni le dernier administrateur."""
+    from app.db import ClasseApprenant, ClasseFormateur, Room, SessionLocal, User
+    ids, adm = app_ctx["ids"], app_ctx["client"]("admin")
+    o = app_ctx["client"]("orga")
+    salle = o.post("/api/rooms", json={"nom": "Point du lundi", "type": "permanent",
+                                       "invites": [{"email": "membre@opendevops-groupe.net"}]}).json()
+    classe = new_classe(o, formateurs=[ids["formateur2"]])
+    c_f = new_classe(app_ctx["client"]("formateur"), formateurs=[ids["orga"]])        # orga co-formateur
+    # le membre (compte) est apprenant de la classe de l'organisateur
+    assert app_ctx["client"]("membre").get(f"/api/classes/{classe['id']}").json()["role"] == "apprenant"
+
+    assert app_ctx["client"]("orga2").delete(f"/api/admin/users/{ids['orga']}").status_code == 403
+    assert adm.delete(f"/api/admin/users/{ids['admin']}").status_code == 400            # son propre compte
+    r = adm.delete(f"/api/admin/users/{ids['orga']}")
+    assert r.status_code == 200 and r.json() == {"ok": True, "salles_reprises": 1, "classes_reprises": 1}
+    assert o.get("/api/rooms").status_code == 401                                        # session ouverte : refusée
+    db = SessionLocal()
+    try:
+        assert db.get(User, ids["orga"]) is None
+        assert db.get(Room, salle["id"]).owner_id == ids["admin"]
+        assert db.query(ClasseFormateur).filter(ClasseFormateur.user_id == ids["orga"]).count() == 0
+        assert db.query(ClasseApprenant).filter(ClasseApprenant.user_id == ids["orga"]).count() == 0
+    finally:
+        db.close()
+    assert adm.get(f"/api/classes/{classe['id']}").json()["createur"]["id"] == ids["admin"]
+    assert app_ctx["client"]("formateur").get(f"/api/classes/{c_f['id']}").status_code == 200
+    # le membre supprimé à son tour reste inscrit par son adresse e-mail (lien personnel)
+    assert adm.delete(f"/api/admin/users/{ids['membre']}").status_code == 200
+    db = SessionLocal()
+    try:
+        a = db.query(ClasseApprenant).filter(ClasseApprenant.email == "membre@opendevops-groupe.net",
+                                             ClasseApprenant.classe_id == classe["id"]).one()
+        assert a.user_id is None and a.nom
+        token = a.token
+    finally:
+        db.close()
+    assert app_ctx["client"]().get(f"/api/acces-classe/{token}").status_code == 200
+    # un autre administrateur (inactif) peut être supprimé ; la règle « dernier administrateur actif » est un filet :
+    # celui qui supprime est lui-même administrateur actif et ne peut pas se supprimer
+    db = SessionLocal()
+    try:
+        db.add(User(identifiant="admin2", nom="Second Admin", email="admin2@opendevops-groupe.net", role="admin"))
+        db.commit()
+        id2 = db.query(User).filter(User.identifiant == "admin2").one().id
+        db.get(User, id2).actif = False
+        db.commit()
+    finally:
+        db.close()
+    assert adm.delete(f"/api/admin/users/{id2}").status_code == 200                      # inactif : possible

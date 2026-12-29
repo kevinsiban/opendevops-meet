@@ -18,8 +18,8 @@ from sqlalchemy.orm import Session
 from .. import mailer
 from ..common import get_runtime, iso, room_out, set_runtime
 from ..config import get_settings
-from ..db import (Event, Meeting, Recording, Room, User, get_db,
-                  log_event, new_token, utcnow)
+from ..db import (Classe, ClasseApprenant, ClasseFormateur, Event, Meeting, PresenceCorrection, Recording,
+                  Room, RoomInvite, User, get_db, log_event, new_token, utcnow)
 from ..security import require_admin
 from .recordings import recording_out
 
@@ -142,6 +142,52 @@ def update_user(user_id: int, data: UserPatch, admin: User = Depends(require_adm
         u.actif = data.actif
     db.commit()
     return user_row(u)
+
+
+@router.delete("/users/{user_id}")
+def delete_user(user_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Supprime définitivement un compte. Rien n'est perdu pour les autres :
+    - ses salles de réunions et ses classes virtuelles passent à l'administrateur qui supprime (réunions,
+      enregistrements, apprenants et émargement conservés) ;
+    - ses inscriptions comme apprenant restent valables par son adresse e-mail (lien personnel) ;
+    - il est retiré des classes qu'il co-anime ; l'historique garde les noms, sans lien vers le compte.
+    Interdit sur son propre compte ; filet de sécurité : jamais le dernier administrateur actif."""
+    u = db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, "Compte introuvable.")
+    if u.id == admin.id:
+        raise HTTPException(400, "Vous ne pouvez pas supprimer votre propre compte.")
+    if u.role == "admin" and not db.scalar(select(func.count(User.id)).where(
+            User.role == "admin", User.actif.is_(True), User.id != u.id)):
+        raise HTTPException(400, "C'est le dernier administrateur actif : nommez-en un autre avant de le supprimer.")
+    salles = db.scalars(select(Room).where(Room.owner_id == u.id, Room.classe_id.is_(None))).all()
+    classes = db.scalars(select(Classe).where(Classe.owner_id == u.id)).all()
+    for r in db.scalars(select(Room).where(Room.owner_id == u.id)).all():   # salles et séances
+        r.owner_id = admin.id
+    for c in classes:
+        c.owner_id = admin.id
+        # l'administrateur qui reprend la classe ne figure pas deux fois parmi les formateurs
+        for f in [f for f in c.formateurs if f.user_id == admin.id]:
+            db.delete(f)
+    for f in db.scalars(select(ClasseFormateur).where(ClasseFormateur.user_id == u.id)).all():
+        db.delete(f)
+    for a in db.scalars(select(ClasseApprenant).where(ClasseApprenant.user_id == u.id)).all():
+        a.nom, a.email, a.user_id = a.nom or u.nom, a.email or u.email, None
+    for inv in db.scalars(select(RoomInvite).where(RoomInvite.user_id == u.id)).all():
+        inv.nom, inv.user_id = inv.nom or u.nom, None
+    for m in db.scalars(select(Meeting).where(Meeting.demarre_par == u.id)).all():
+        m.demarre_par = None
+    for rec in db.scalars(select(Recording).where(Recording.demarre_par == u.id)).all():
+        rec.demarre_par = None
+    for pc in db.scalars(select(PresenceCorrection).where(PresenceCorrection.par == u.id)).all():
+        pc.par = None
+    db.flush()
+    nom, email = u.nom, u.email
+    db.delete(u)
+    log_event(db, "compte", f"{admin.nom} a supprimé le compte {nom} ({email}) : "
+                            f"{len(salles)} salle(s) de réunions et {len(classes)} classe(s) reprises")
+    db.commit()
+    return {"ok": True, "salles_reprises": len(salles), "classes_reprises": len(classes)}
 
 
 @router.post("/users/{user_id}/activation")

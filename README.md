@@ -16,6 +16,7 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 - **Organisateur** : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses séances, invite, modère. Il ne voit que les salles de réunions qu'il a créées et les classes qu'il anime (créateur ou co-formateur).
 - **Formateur** : crée ses classes virtuelles, anime les séances, suit l'assiduité. Il ne voit que les classes qu'il anime (créateur ou co-formateur).
 - **Administrateur** : voit et gère toutes les salles de réunions, les comptes et les paramètres.
+- **Suppression d'un compte** (administrateur, Administration → Utilisateurs → Actions) : ses salles de réunions et ses classes passent à l'administrateur qui supprime (réunions, enregistrements et apprenants conservés) ; ses inscriptions comme apprenant restent valables par son adresse e-mail ; il est retiré des classes qu'il co-anime. Impossible sur son propre compte. Pour une interruption temporaire, désactivez plutôt le compte.
 - **Invité externe** : pas de compte. Il reçoit par e-mail un lien et un code d'accès, puis attend en salle d'attente que l'organisateur l'admette.
 - Une réunion ne commence que lorsque l'organisateur (ou un administrateur) la démarre.
 - Les invités sont prévenus par e-mail, avec un fichier d'agenda, lors de la création, d'une modification de date, d'une annulation, par un rappel avant le début, et dès que l'organisateur démarre la réunion (e-mail « La réunion a commencé » avec le lien et le code d'accès ; pas envoyé à celui qui démarre).
@@ -34,6 +35,7 @@ Menu **Mes classes**. Une classe est créée par un **formateur** ou un **admini
 - **Supports de cours** : déposés par les formateurs (50 Mo au plus par fichier), téléchargeables par les apprenants pendant toute la classe.
 - **Rediffusions** : si la classe enregistre ses séances (réglage par défaut), chaque apprenant inscrit télécharge la rediffusion pendant la durée de conservation des enregistrements (7 jours), puis le fichier est supprimé.
 - **Archiver** une classe annule ses séances à venir (les apprenants sont prévenus) et coupe les liens personnels.
+- **Supprimer** une classe (son créateur ou un administrateur ; les co-formateurs archivent seulement) l'efface définitivement avec tout ce qui s'y rattache : séances, réunions, présences, émargement, apprenants, supports, rediffusions et fichiers partagés, fichiers compris. Les apprenants des séances à venir sont prévenus. Refusé pendant une séance en cours.
 
 ## Effets de caméra
 

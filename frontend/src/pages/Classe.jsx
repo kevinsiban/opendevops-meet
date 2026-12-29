@@ -329,6 +329,15 @@ function FicheFormateur({ c, setC }) {
     if (!(await confirm({ titre: `Archiver « ${c.nom} » ?`, message: 'Les séances à venir sont annulées et les apprenants prévenus par e-mail. Les liens personnels cessent de fonctionner.', confirmer: 'Archiver la classe', danger: true }))) return;
     try { await api.del(`/api/classes/${c.id}`); nav('/classes'); } catch (e) { flash(e.message, true); }
   };
+  // Suppression définitive : créateur ou administrateur (les co-formateurs archivent seulement)
+  const supprimer = async () => {
+    if (!(await confirm({
+      titre: `Supprimer définitivement « ${c.nom} » ?`,
+      message: 'La classe et tout ce qui s’y rattache sont effacés : séances, apprenants, émargement, supports et rediffusions. Les apprenants des séances à venir sont prévenus par e-mail. Cette action ne peut pas être annulée : pour garder l’historique, archivez plutôt la classe.',
+      confirmer: 'Supprimer définitivement', danger: true
+    }))) return;
+    try { await api.del(`/api/classes/${c.id}/definitivement`); nav('/classes'); } catch (e) { flash(e.message, true); }
+  };
   return (
     <main className="page classe-page" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-head">
@@ -343,6 +352,7 @@ function FicheFormateur({ c, setC }) {
         <div className="page-actions">
           <Link className="btn" to={`/classes/${c.id}/modifier`}>Modifier la classe</Link>
           <button className="btn" onClick={archiver}>Archiver</button>
+          {c.peut_supprimer && <button className="btn danger" onClick={supprimer}>Supprimer</button>}
           {p && <button className="btn primary" onClick={() => nav(`/reunion/${p.id}`)}>{p.en_cours ? `Rejoindre la séance ${p.numero}` : `Démarrer la séance ${p.numero}`}</button>}
         </div>
       </div>

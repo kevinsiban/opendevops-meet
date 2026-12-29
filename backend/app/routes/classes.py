@@ -17,6 +17,7 @@ import csv
 import io
 import logging
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -31,7 +32,8 @@ from sqlalchemy.orm import Session
 from ..common import active_meeting, get_runtime, iso, parse_dt, room_out, room_status, seance_numero
 from ..config import get_settings
 from ..db import (Classe, ClasseApprenant, ClasseFormateur, ClasseSupport,
-                  PresenceCorrection, Recording, Room, User, get_db, log_event, utcnow)
+                  PresenceCorrection, Recording, Room, SessionLocal, SharedFile, User, WaitingEntry,
+                  get_db, log_event, utcnow)
 from ..livekit_client import get_livekit, make_token
 from ..notify import notify_classe, notify_room
 from ..security import current_user, is_trainer, learner_of, require_trainer
@@ -94,6 +96,11 @@ def load_classe(db: Session, classe_id: int) -> Classe:
     if not c or c.archivee:
         raise HTTPException(404, "Classe introuvable.")
     return c
+
+
+def peut_supprimer(user: User, c: Classe) -> bool:
+    """Suppression définitive : le créateur de la classe ou un administrateur (pas les co-formateurs)."""
+    return user.role == "admin" or c.owner_id == user.id
 
 
 def trainer_classe(db: Session, classe_id: int, user: User) -> Classe:
@@ -246,6 +253,7 @@ def classe_resume(db: Session, c: Classe, user: User) -> dict:
     p = _prochaine(db, c)
     return {"id": c.id, "nom": c.nom, "description": c.description, "formateur": c.owner.nom,
             "role": "formateur" if is_trainer(user, c) else "apprenant", "nb_apprenants": len(c.apprenants),
+            "peut_supprimer": peut_supprimer(user, c),
             "nb_seances": len(seances), "nb_terminees": sum(1 for r in seances if seance_terminee(r)),
             "prochaine": seance_out(db, p, formateur=False) if p else None}
 
@@ -258,7 +266,7 @@ def classe_formateur(db: Session, c: Classe, user: User) -> dict:
     return {
         "id": c.id, "nom": c.nom, "description": c.description, "role": "formateur",
         "seuil_presence": c.seuil_presence, "enregistrement_auto": c.enregistrement_auto, "arriere_plan": c.arriere_plan,
-        "createur": {"id": c.owner.id, "nom": c.owner.nom},
+        "createur": {"id": c.owner.id, "nom": c.owner.nom}, "peut_supprimer": peut_supprimer(user, c),
         "formateurs": [{"id": c.owner.id, "nom": c.owner.nom, "createur": True}]
         + [{"id": f.user.id, "nom": f.user.nom, "createur": False} for f in c.formateurs if f.user_id != c.owner_id],
         "seances": [seance_out(db, r, formateur=True) for r in seances],
@@ -442,6 +450,75 @@ async def archive_classe(classe_id: int, tasks: BackgroundTasks, user: User = De
     for rid in annulees:
         tasks.add_task(notify_room, rid, "annulation")
     return {"ok": True}
+
+
+@router.delete("/classes/{classe_id}/definitivement")
+async def delete_classe(classe_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+                        db: Session = Depends(get_db)):
+    """Supprime définitivement la classe : créateur ou administrateur. Elle disparaît aussitôt (archivée, séances
+    annulées, liens personnels désactivés) ; ensuite, en tâche de fond, les apprenants des séances à venir sont
+    prévenus, puis la classe et tout ce qui s'y rattache est effacé : séances, réunions, présences, émargement,
+    apprenants, supports, enregistrements et fichiers partagés (fichiers compris)."""
+    c = trainer_classe(db, classe_id, user)
+    if not peut_supprimer(user, c):
+        raise HTTPException(403, "Seul le créateur de la classe ou un administrateur la supprime. Vous pouvez l'archiver.")
+    if any(active_meeting(db, r) for r in c.seances):
+        raise HTTPException(409, "Une séance est en cours : terminez-la avant de supprimer la classe.")
+    annulees = [r.id for r in c.seances if not r.annule and not r.meetings and r.debut and r.debut > utcnow()]
+    for r in c.seances:
+        r.annule = True
+    c.archivee = True
+    log_event(db, "classe", f"{user.nom} a supprimé la classe « {c.nom} »")
+    db.commit()
+    tasks.add_task(_annoncer_puis_effacer, c.id, annulees)
+    return {"ok": True}
+
+
+def _annoncer_puis_effacer(classe_id: int, annulees: list[int]) -> None:
+    for rid in annulees:
+        try:
+            notify_room(rid, "annulation")
+        except Exception:  # noqa: BLE001 — une annonce en échec n'empêche pas la suppression
+            log.exception("Annonce d'annulation de la séance %s", rid)
+    effacer_classe(classe_id)
+
+
+def effacer_classe(classe_id: int) -> None:
+    """Efface la classe et tout ce qui s'y rattache, fichiers compris (voir delete_classe)."""
+    from .files import files_dir
+    dossier_rec = Path(get_settings().recordings.dossier)
+    db = SessionLocal()
+    try:
+        c = db.get(Classe, classe_id)
+        if not c:
+            return
+        # supports d'abord : ils peuvent viser une séance
+        for sup in db.scalars(select(ClasseSupport).where(ClasseSupport.classe_id == c.id)).all():
+            (supports_dir() / sup.id).unlink(missing_ok=True)
+            db.delete(sup)
+        db.flush()
+        for r in list(c.seances):
+            for rec in db.scalars(select(Recording).where(Recording.room_id == r.id)).all():
+                if rec.fichier:
+                    (dossier_rec / rec.fichier).unlink(missing_ok=True)
+                db.delete(rec)
+            for m in r.meetings:
+                shutil.rmtree(files_dir() / str(m.id), ignore_errors=True)
+            for modele in (SharedFile, WaitingEntry, PresenceCorrection):
+                for x in db.scalars(select(modele).where(modele.room_id == r.id)).all():
+                    db.delete(x)
+            db.flush()
+            db.delete(r)          # invitations, réunions et présences : en cascade
+        db.flush()
+        db.delete(c)              # formateurs et apprenants : en cascade
+        db.commit()
+        log.info("Classe %s supprimée définitivement", classe_id)
+    except Exception:
+        db.rollback()
+        log.exception("Suppression définitive de la classe %s", classe_id)
+        raise
+    finally:
+        db.close()
 
 
 # Séances -----------------------------------------------------------------------------
