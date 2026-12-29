@@ -24,7 +24,7 @@ export default function Classes() {
       )}
       <div className="rooms">
         {classes.map((c) => (
-          <article key={c.id} className={`room-card ${c.prochaine?.en_cours ? 'live' : ''}`}>
+          <article key={c.id} className={`room-card classe-card ${c.prochaine?.en_cours ? 'live' : ''}`}>
             <div className="top">
               <span className={`badge ${c.role === 'formateur' ? '' : 'prog'}`}>{c.role === 'formateur' ? 'Vous animez' : 'Apprenant'}</span>
               {c.prochaine?.en_cours && <span className="badge live">Séance en cours</span>}

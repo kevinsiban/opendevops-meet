@@ -144,11 +144,11 @@ function Seances({ c, setC, flash }) {
       )}
       {c.seances.length === 0 ? <p className="muted small">Aucune séance : ajoutez-en une.</p> : (
         <div className="table-wrap">
-          <table className="t">
+          <table className="t t-pile">
             <thead><tr><th scope="col">N°</th><th scope="col">Date</th><th scope="col">Présents</th><th scope="col">Rediffusion</th><th scope="col">Action</th></tr></thead>
             <tbody>
               {liste.map((s) => (edit?.id === s.id ? (
-                <tr key={s.id}><td>{s.numero}</td><td colSpan={4}>
+                <tr key={s.id}><td>{s.numero}</td><td colSpan={4} className="pile-suite">
                   <div className="edition-seance">
                     <input type="datetime-local" aria-label="Date et heure" value={edit.debut} onChange={(e) => setEdit({ ...edit, debut: e.target.value })} />
                     <input type="number" aria-label="Durée en minutes" min={15} max={1440} value={edit.duree_min} onChange={(e) => setEdit({ ...edit, duree_min: e.target.value })} />
@@ -160,9 +160,9 @@ function Seances({ c, setC, flash }) {
                 <tr key={s.id} className={s.id === prochaine ? 'prochaine-ligne' : ''}>
                   <td><b>{s.numero}</b></td>
                   <td><b>{fmt.jourHeure(s.debut)}</b><div className="muted small">{fmt.duree(s.duree_min)}{s.titre ? ` · ${s.titre}` : ''}</div></td>
-                  <td>{s.termine ? `${s.presents ?? 0} / ${c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
-                  <td>{s.rediffusion ? <Rediffusion r={s.rediffusion} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
-                  <td><span className="acts">
+                  <td data-label="Présents">{s.termine ? `${s.presents ?? 0} / ${c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
+                  <td data-label="Rediffusion">{s.rediffusion ? <Rediffusion r={s.rediffusion} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
+                  <td className="pile-actions"><span className="acts">
                     {(s.en_cours || s.id === prochaine) && <button className="btn small primary" onClick={() => nav(`/reunion/${s.id}`)}>{s.en_cours ? 'Rejoindre' : 'Démarrer'}</button>}
                     {!s.termine && !s.en_cours && <button className="btn small" onClick={() => setEdit({ id: s.id, debut: toLocalInput(s.debut), duree_min: s.duree_min, titre: s.titre })}>Modifier</button>}
                     {!s.termine && !s.en_cours && s.statut === 'programme' && <button className="btn small" onClick={() => annuler(s)}>Annuler</button>}
@@ -208,15 +208,15 @@ function Apprenants({ c, setC, flash }) {
       </div>
       {c.apprenants.length === 0 ? <p className="muted small">Aucun apprenant inscrit.</p> : (
         <div className="table-wrap">
-          <table className="t">
+          <table className="t t-pile">
             <thead><tr><th scope="col">Apprenant</th><th scope="col">Accès</th><th scope="col">Assiduité</th><th scope="col">Lien</th></tr></thead>
             <tbody>
               {liste.map((a) => (
                 <tr key={a.id}>
-                  <td><b>{a.nom || a.email}</b><div className="muted small">{a.email}</div></td>
-                  <td><span className={`badge ${a.compte ? '' : 'prog'}`}>{a.compte ? 'Compte Meet' : 'Externe'}</span></td>
-                  <td className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} séances` : '—'}</td>
-                  <td><span className="acts">
+                  <td className="pile-plein"><b>{a.nom || a.email}</b><div className="muted small">{a.email}</div></td>
+                  <td data-label="Accès"><span className={`badge ${a.compte ? '' : 'prog'}`}>{a.compte ? 'Compte Meet' : 'Externe'}</span></td>
+                  <td data-label="Assiduité" className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} séances` : '—'}</td>
+                  <td className="pile-actions"><span className="acts">
                     {a.compte ? <span className="muted small">connexion par son compte</span> : <>
                       <button className="btn small" onClick={() => copier(a)}>Copier le lien</button>
                       <button className="btn small" onClick={() => renvoyer(a)}>Renvoyer</button>
@@ -413,12 +413,12 @@ export function FeuilleEmargement() {
       <div className="feuille-actions"><button className="btn primary" onClick={() => window.print()}>Imprimer ou enregistrer en PDF</button></div>
       <header className="feuille-tete"><Marque /><div><h1>Feuille d’émargement</h1><p>{e.classe} · Séance {e.numero}{e.titre ? ` · ${e.titre}` : ''}</p>
         <p>{fmt.date(e.debut)} · durée réelle {fmt.duree(e.duree_reelle_min)} · présent à partir de {e.seuil} %</p></div></header>
-      <table className="t">
+      <table className="t t-pile feuille-table">
         <thead><tr><th scope="col">Apprenant</th><th scope="col">E-mail</th><th scope="col">Accès</th><th scope="col">Durée</th><th scope="col">Statut</th></tr></thead>
         <tbody>
           {e.lignes.map((l) => (
-            <tr key={l.apprenant_id}><td>{l.nom}</td><td>{l.email}</td><td>{l.compte ? 'Compte Meet' : 'Externe'}</td>
-              <td>{l.duree_min ? fmt.duree(l.duree_min) : '—'}</td><td>{STATUT[l.statut][0]}{l.corrige ? ' (corrigé)' : ''}</td></tr>
+            <tr key={l.apprenant_id}><td className="pile-plein"><b>{l.nom}</b></td><td data-label="E-mail">{l.email}</td><td data-label="Accès">{l.compte ? 'Compte Meet' : 'Externe'}</td>
+              <td data-label="Durée">{l.duree_min ? fmt.duree(l.duree_min) : '—'}</td><td data-label="Statut">{STATUT[l.statut][0]}{l.corrige ? ' (corrigé)' : ''}</td></tr>
           ))}
         </tbody>
       </table>

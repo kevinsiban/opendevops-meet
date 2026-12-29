@@ -32,18 +32,18 @@ export default function AdminRooms() {
       {err && <div className="error">{err}</div>}
       {ok && <div className="notice" role="status">{ok}</div>}
       <section className="card flush">
-        <table className="t">
+        <table className="t t-pile">
           <thead><tr><th>Salle de réunion</th><th>Statut</th><th>Quand</th><th>Organisateur</th><th>Invités</th><th>Actions</th></tr></thead>
           <tbody>
-            {rooms.length === 0 && <tr><td colSpan={6} className="muted">Aucune salle de réunion.</td></tr>}
+            {rooms.length === 0 && <tr><td colSpan={6} className="muted vide">Aucune salle de réunion.</td></tr>}
             {rooms.map((r) => (
               <tr key={r.id}>
-                <td><b>{r.nom}</b><span className="sub">{r.description}</span></td>
-                <td><StatusBadge statut={r.statut} /></td>
-                <td>{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.short(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert'}</td>
-                <td>{r.organisateur.nom}</td>
-                <td>{r.nb_invites}</td>
-                <td><div style={{ display: 'flex', gap: 6 }}>
+                <td className="pile-plein"><b>{r.nom}</b><span className="sub">{r.description}</span></td>
+                <td data-label="Statut"><StatusBadge statut={r.statut} /></td>
+                <td data-label="Quand">{r.statut === 'en_cours' ? fmt.depuis(r.en_cours_depuis) : r.debut ? fmt.short(r.debut) : r.type === 'immediat' ? 'À démarrer' : 'Toujours ouvert'}</td>
+                <td data-label="Organisateur">{r.organisateur.nom}</td>
+                <td data-label="Invités">{r.nb_invites}</td>
+                <td className="pile-actions"><div className="acts">
                   <button className="btn small" onClick={() => nav(`/admin/salons/${r.id}/modifier`)}>Modifier</button>
                   <button className="btn small primary" onClick={() => nav(`/reunion/${r.id}`)}>{r.statut === 'en_cours' ? 'Gérer' : 'Démarrer'}</button>
                   {r.statut !== 'en_cours' && <button className="btn small danger" onClick={() => supprimer(r)}>Supprimer</button>}

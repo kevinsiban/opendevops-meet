@@ -644,3 +644,49 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .side .foot a.retour { height: auto; padding: 6px 0; color: var(--texte-2); font-size: 13px; font-weight: 600; background: none; box-shadow: none; }
 .side .foot a.retour:hover { color: var(--orange-fonce); text-decoration: underline; background: none; }
 .side .foot a.retour::before { display: none; }
+
+/* --- Classes virtuelles : petits écrans ------------------------------------------------------- */
+/* Aperçu des séances (nouvelle classe) : n°, date sur une ligne ; titre et « Retirer » sur la suivante */
+@media (max-width: 900px) {
+  .liste-seances li { grid-template-columns: 24px minmax(0, 1fr) auto; row-gap: 4px; }
+  .liste-seances li .quand { grid-column: 2 / -1; }
+  .liste-seances li input { grid-column: 2 / 3; min-width: 0; }
+  /* administration : barre latérale réduite, tableaux défilants plutôt que coupés */
+  .side .brand { padding: 0 6px 18px; overflow: hidden; }
+  .side .brand .logo { height: auto !important; width: 100%; max-width: 60px; }
+  .card.flush { overflow-x: auto; }
+  .card.flush table.t { min-width: 640px; }
+}
+@media (max-width: 600px) {
+  /* formulaires : un champ par ligne (date, heure et durée sur deux colonnes) */
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid3 > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* jours de la semaine : à la ligne dans un formulaire, pas de défilement hors de la carte */
+  .field .chips { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
+  /* « Mes classes » : les cartes gardent séances, formateur et prochaine séance */
+  .room-card.classe-card p { display: block; }
+  /* tableaux de la classe et feuille d'émargement : une carte par ligne, libellés à gauche */
+  .t.t-pile thead { display: none; }
+  .t.t-pile, .t.t-pile tbody { display: block; }
+  .t.t-pile tr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 6px;
+                 padding: 12px 2px; border-bottom: 1px solid #F0F0F0; }
+  .t.t-pile tbody tr:last-child { border-bottom: 0; }
+  .t.t-pile td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .t.t-pile td[data-label], .t.t-pile td.pile-plein, .t.t-pile td.pile-actions { grid-column: 1 / -1; }
+  .t.t-pile td[data-label] { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: right; }
+  .t.t-pile td[data-label]::before { content: attr(data-label); flex: none; font-size: 12px; font-weight: 600; color: var(--texte-3); text-align: left; }
+  .t.t-pile td.pile-suite { grid-column: 2 / -1; }
+  .card.flush table.t.t-pile { min-width: 0; }
+  .card.flush .t.t-pile tr { padding: 12px 16px; }
+  .t.t-pile td.vide { grid-column: 1 / -1; }
+  .t.t-pile .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .t.t-pile .acts .btn { height: 36px; }
+  .t.t-pile tr.prochaine-ligne { background: var(--orange-pale); border-radius: 6px; padding: 12px 10px; }
+  .t.t-pile tr.prochaine-ligne td { background: none; }
+  .edition-seance input { flex: 1 1 100%; }
+  /* feuille d'émargement */
+  .feuille { padding: 16px; }
+  .feuille-tete { flex-direction: column; gap: 12px; }
+  .feuille-actions .btn { width: 100%; }
+}

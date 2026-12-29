@@ -29,18 +29,18 @@ export default function AdminClasses() {
       </div>
       {err && <div className="error">{err}</div>}
       <section className="card flush">
-        <table className="t">
+        <table className="t t-pile">
           <thead><tr><th>Classe</th><th>Formateur</th><th>Apprenants</th><th>Séances</th><th>Prochaine séance</th><th>Actions</th></tr></thead>
           <tbody>
-            {classes && classes.length === 0 && <tr><td colSpan={6} className="muted">Aucune classe.</td></tr>}
+            {classes && classes.length === 0 && <tr><td colSpan={6} className="muted vide">Aucune classe.</td></tr>}
             {(classes || []).map((c) => (
               <tr key={c.id}>
-                <td><b>{c.nom}</b>{c.description && <span className="sub">{c.description}</span>}</td>
-                <td>{c.formateur}</td>
-                <td>{c.nb_apprenants}</td>
-                <td>{c.nb_terminees} / {c.nb_seances}</td>
-                <td>{c.prochaine?.en_cours ? <span className="badge live">En cours</span> : c.prochaine ? fmt.short(c.prochaine.debut) : <span className="muted">Aucune</span>}</td>
-                <td><div style={{ display: 'flex', gap: 6 }}>
+                <td className="pile-plein"><b>{c.nom}</b>{c.description && <span className="sub">{c.description}</span>}</td>
+                <td data-label="Formateur">{c.formateur}</td>
+                <td data-label="Apprenants">{c.nb_apprenants}</td>
+                <td data-label="Séances">{c.nb_terminees} / {c.nb_seances}</td>
+                <td data-label="Prochaine séance">{c.prochaine?.en_cours ? <span className="badge live">En cours</span> : c.prochaine ? fmt.short(c.prochaine.debut) : <span className="muted">Aucune</span>}</td>
+                <td className="pile-actions"><div className="acts">
                   <button className="btn small" onClick={() => nav(`/classes/${c.id}/modifier`)}>Modifier</button>
                   <button className="btn small primary" onClick={() => nav(`/classes/${c.id}`)}>Ouvrir</button>
                   {c.peut_supprimer && <button className="btn small danger" onClick={() => supprimer(c)}>Supprimer</button>}
