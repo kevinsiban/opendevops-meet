@@ -90,11 +90,14 @@ def list_for_room(room_id: int, user: User = Depends(current_user), db: Session 
 @router.get("/recordings/{rec_id}/download")
 def download(rec_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Téléchargement réservé à l'organisateur de la salle de réunion et aux administrateurs ;
-    pour une séance de classe, aussi aux apprenants inscrits (même durée de conservation)."""
+    pour une session de classe, aussi aux apprenants inscrits (même durée de conservation)."""
     rec = db.get(Recording, rec_id)
     if not rec:
         raise HTTPException(404, "Enregistrement introuvable.")
     apprenant = rec.room.classe_id is not None and rec.room.classe is not None and learner_of(user, rec.room.classe)
+    if apprenant:
+        from ..affectation import suit
+        apprenant = suit(apprenant, rec.room)  # rediffusion : seulement des sessions affectées
     if not (can_manage(user, rec.room) or apprenant):
         raise HTTPException(404, "Enregistrement introuvable.")
     return send_recording(rec)

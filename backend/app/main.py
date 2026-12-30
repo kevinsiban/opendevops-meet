@@ -14,7 +14,7 @@ from .common import get_runtime
 from .config import get_settings
 from .db import Room, SessionLocal, init_db, utcnow
 from .notify import notify_room
-from .routes import admin, arriere_plans, auth, classes, files, guest, recordings, rooms, webhook
+from .routes import admin, arriere_plans, auth, classes, envois, files, guest, recordings, rooms, webhook
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("meet")
@@ -91,6 +91,12 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     init_db(s.database_url)
     log.info("OpenDevOps Meet : %s (configuration %s)", s.public_url, s.config_path)
+    from . import mailqueue
+    if s.redis_url:
+        log.info("File d'envoi des e-mails : Redis (service « worker »)")
+    else:
+        log.info("File d'envoi des e-mails : en mémoire (MEET_REDIS_URL non défini)")
+        await asyncio.to_thread(mailqueue.reprendre)
     task = asyncio.create_task(_reminder_loop())
     yield
     task.cancel()
@@ -100,7 +106,7 @@ def create_app(start_background: bool = True) -> FastAPI:
     app = FastAPI(title="OpenDevOps Meet", lifespan=lifespan if start_background else None,
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
     for r in (auth.router, rooms.router, guest.router, recordings.router, files.router, admin.router, webhook.router,
-              classes.router, arriere_plans.router):
+              classes.router, arriere_plans.router, envois.router):
         app.include_router(r)
 
     @app.get("/api/health")

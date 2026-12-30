@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fmt, taille, toLocalInput, fromLocalInput } from '../api.js';
 import { useConfirm } from '../components/Dialog.jsx';
+import { BandeauEnvois } from '../components/Envois.jsx';
 import { Marque } from '../components/Layout.jsx';
 
 const STATUT = { present: ['Présent', 'presence-ok'], partiel: ['Partiel', 'presence-partiel'], absent: ['Absent', 'presence-absent'] };
@@ -21,7 +22,7 @@ export function Rediffusion({ r, lien }) {
   return lien ? <span className="rediff">{badge}<a className="btn small" href={lien} download>Télécharger</a></span> : badge;
 }
 
-const titreSeance = (s) => `Séance ${s.numero}${s.titre ? ` · ${s.titre}` : ''}`;
+const titreSeance = (s) => `Session ${s.numero}${s.titre ? ` · ${s.titre}` : ''}`;
 
 // --- Vue d'un apprenant (compte Meet ou lien personnel) -------------------------------------------
 
@@ -40,23 +41,28 @@ export function VueApprenant({ c, rejoindre }) {
         {p ? (
           <>
             <div>
-              <span className="eyebrow">{p.en_cours ? 'Séance en cours' : 'Prochaine séance'}</span>
+              <span className="eyebrow">{p.en_cours ? 'Session en cours' : 'Prochaine session'}</span>
               <h2 style={{ margin: '4px 0' }}>{titreSeance(p)}</h2>
               <p style={{ margin: 0 }}>{fmt.date(p.debut)} · {fmt.duree(p.duree_min)}</p>
             </div>
             <div className="prochaine-action">
-              <button className="btn primary grand" disabled={!p.en_cours} onClick={() => rejoindre(p)}>Rejoindre la séance</button>
-              {!p.en_cours && <span className="muted small">Le bouton s’active quand le formateur démarre la séance.</span>}
+              <button className="btn primary grand" disabled={!p.en_cours} onClick={() => rejoindre(p)}>Rejoindre la session</button>
+              {!p.en_cours && <span className="muted small">Le bouton s’active quand le formateur démarre la session.</span>}
             </div>
           </>
-        ) : <p style={{ margin: 0 }}>Aucune séance à venir.</p>}
+        ) : <p style={{ margin: 0 }}>Aucune session à venir.</p>}
+        {c.seances.some((s) => s.attente && !s.termine) && (
+          <p className="muted small" style={{ margin: 0, flexBasis: '100%' }}>
+            Liste d’attente : {c.seances.filter((s) => s.attente && !s.termine).map((s) => `session ${s.numero} (${fmt.short(s.debut)})`).join(', ')}. Vous serez prévenu(e) par e-mail si une place se libère.
+          </p>
+        )}
       </section>
 
       <div className="row">
         <section className="card" style={{ flex: '2 1 480px' }}>
           <h2>Rediffusions</h2>
-          <p className="muted small" style={{ margin: 0 }}>Chaque séance enregistrée se télécharge pendant {c.conservation_jours} jours, puis elle est supprimée du serveur.</p>
-          {passees.length === 0 && <p className="muted small">Aucune séance terminée pour l’instant.</p>}
+          <p className="muted small" style={{ margin: 0 }}>Chaque session enregistrée se télécharge pendant {c.conservation_jours} jours, puis elle est supprimée du serveur.</p>
+          {passees.length === 0 && <p className="muted small">Aucune session terminée pour l’instant.</p>}
           <ul className="liste-simple">
             {[...passees].reverse().map((s) => (
               <li key={s.id} className={s.rediffusion?.etat === 'expiree' ? 'grise' : ''}>
@@ -73,12 +79,12 @@ export function VueApprenant({ c, rejoindre }) {
             <h2>Mon assiduité</h2>
             {c.assiduite?.terminees ? (
               <>
-                <p style={{ margin: 0 }}><b style={{ fontSize: 28 }}>{c.assiduite.suivies} / {c.assiduite.terminees}</b> <span className="muted small">séances suivies</span></p>
+                <p style={{ margin: 0 }}><b style={{ fontSize: 28 }}>{c.assiduite.suivies} / {c.assiduite.terminees}</b> <span className="muted small">sessions suivies</span></p>
                 <ul className="liste-simple">
-                  {passees.map((s) => <li key={s.id}><span>Séance {s.numero}</span><Presence statut={s.ma_presence} /></li>)}
+                  {passees.map((s) => <li key={s.id}><span>Session {s.numero}</span><Presence statut={s.ma_presence} /></li>)}
                 </ul>
               </>
-            ) : <p className="muted small" style={{ margin: 0 }}>Aucune séance terminée pour l’instant.</p>}
+            ) : <p className="muted small" style={{ margin: 0 }}>Aucune session terminée pour l’instant.</p>}
           </section>
           <section className="card">
             <h2>Supports de cours</h2>
@@ -90,7 +96,7 @@ export function VueApprenant({ c, rejoindre }) {
         </div>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        {c.enregistrement_auto ? 'Les séances sont enregistrées : un bandeau l’indique pendant le cours. ' : ''}
+        {c.enregistrement_auto ? 'Les sessions sont enregistrées : un bandeau l’indique pendant le cours. ' : ''}
         {c.externe ? 'Votre lien est personnel : il sert à compter votre présence, ne le partagez pas.' : ''}
       </p>
     </main>
@@ -113,15 +119,20 @@ function Seances({ c, setC, flash }) {
   const [ajout, setAjout] = useState(null);
   const [tout, setTout] = useState(false);
   const prochaine = c.prochaine?.id;
+  const groupes = c.affectation || c.groupes.length > 0;
+  const nomGroupe = (gid) => c.groupes.find((g) => g.id === gid)?.nom;
   const liste = tout ? c.seances : c.seances.filter((s, i) => i < 6 || s.id === prochaine);
   const enregistrer = async () => {
     try {
-      setC(await api.patch(`/api/classes/${c.id}/seances/${edit.id}`, { debut: fromLocalInput(edit.debut), duree_min: Number(edit.duree_min), titre: edit.titre }));
-      setEdit(null); flash('Séance modifiée : les apprenants sont prévenus par e-mail si la date ou la durée change.');
+      const extra = groupes ? {
+        ...(edit.groupe_id === '' ? { groupe_tous: true } : { groupe_id: Number(edit.groupe_id) }), places: edit.places === '' ? 0 : Number(edit.places),
+      } : {};
+      setC(await api.patch(`/api/classes/${c.id}/seances/${edit.id}`, { debut: fromLocalInput(edit.debut), duree_min: Number(edit.duree_min), titre: edit.titre, ...extra }));
+      setEdit(null); flash('Session modifiée : les apprenants sont prévenus par e-mail si la date ou la durée change.');
     } catch (e) { flash(e.message, true); }
   };
   const annuler = async (s) => {
-    if (!(await confirm({ titre: `Annuler la séance ${s.numero} ?`, message: 'Les apprenants reçoivent un e-mail d’annulation. Les séances suivantes sont renumérotées.', confirmer: 'Annuler la séance', danger: true }))) return;
+    if (!(await confirm({ titre: `Annuler la session ${s.numero} ?`, message: 'Les apprenants reçoivent un e-mail d’annulation. Les sessions suivantes sont renumérotées.', confirmer: 'Annuler la session', danger: true }))) return;
     try { setC(await api.del(`/api/classes/${c.id}/seances/${s.id}`)); } catch (e) { flash(e.message, true); }
   };
   const ajouter = async () => {
@@ -132,8 +143,8 @@ function Seances({ c, setC, flash }) {
   };
   return (
     <section className="card">
-      <div className="card-head"><h2>Séances</h2>
-        <button className="btn small" onClick={() => setAjout({ debut: toLocalInput(new Date(Date.now() + 86400000).toISOString()), duree_min: c.seances.at(-1)?.duree_min || 180, titre: '' })}>Ajouter une séance</button></div>
+      <div className="card-head"><h2>Sessions</h2>
+        <button className="btn small" onClick={() => setAjout({ debut: toLocalInput(new Date(Date.now() + 86400000).toISOString()), duree_min: c.seances.at(-1)?.duree_min || 180, titre: '' })}>Ajouter une session</button></div>
       {ajout && (
         <div className="edition-seance">
           <input type="datetime-local" aria-label="Date et heure" value={ajout.debut} onChange={(e) => setAjout({ ...ajout, debut: e.target.value })} />
@@ -142,7 +153,7 @@ function Seances({ c, setC, flash }) {
           <button className="btn small primary" onClick={ajouter}>Ajouter</button><button className="btn small" onClick={() => setAjout(null)}>Annuler</button>
         </div>
       )}
-      {c.seances.length === 0 ? <p className="muted small">Aucune séance : ajoutez-en une.</p> : (
+      {c.seances.length === 0 ? <p className="muted small">Aucune session : ajoutez-en une.</p> : (
         <div className="table-wrap">
           <table className="t t-pile">
             <thead><tr><th scope="col">N°</th><th scope="col">Date</th><th scope="col">Présents</th><th scope="col">Rediffusion</th><th scope="col">Action</th></tr></thead>
@@ -153,18 +164,26 @@ function Seances({ c, setC, flash }) {
                     <input type="datetime-local" aria-label="Date et heure" value={edit.debut} onChange={(e) => setEdit({ ...edit, debut: e.target.value })} />
                     <input type="number" aria-label="Durée en minutes" min={15} max={1440} value={edit.duree_min} onChange={(e) => setEdit({ ...edit, duree_min: e.target.value })} />
                     <input aria-label="Titre" value={edit.titre} onChange={(e) => setEdit({ ...edit, titre: e.target.value })} />
+                    {groupes && <>
+                      <select aria-label="Pour" value={edit.groupe_id} onChange={(e) => setEdit({ ...edit, groupe_id: e.target.value })}>
+                        <option value="">Tous les groupes</option>
+                        {c.groupes.map((g) => <option key={g.id} value={g.id}>Groupe {g.nom}</option>)}
+                      </select>
+                      <input type="number" aria-label="Places (vide : sans limite)" placeholder="Places" min={1} max={1000} style={{ maxWidth: 90 }} value={edit.places} onChange={(e) => setEdit({ ...edit, places: e.target.value })} />
+                    </>}
                     <button className="btn small primary" onClick={enregistrer}>Enregistrer</button><button className="btn small" onClick={() => setEdit(null)}>Annuler</button>
                   </div>
                 </td></tr>
               ) : (
                 <tr key={s.id} className={s.id === prochaine ? 'prochaine-ligne' : ''}>
                   <td><b>{s.numero}</b></td>
-                  <td><b>{fmt.jourHeure(s.debut)}</b><div className="muted small">{fmt.duree(s.duree_min)}{s.titre ? ` · ${s.titre}` : ''}</div></td>
-                  <td data-label="Présents">{s.termine ? `${s.presents ?? 0} / ${c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
+                  <td><b>{fmt.jourHeure(s.debut)}</b><div className="muted small">{fmt.duree(s.duree_min)}{s.titre ? ` · ${s.titre}` : ''}
+                    {groupes ? ` · ${s.groupe_id ? `groupe ${nomGroupe(s.groupe_id)}` : 'tous'} · ${s.affectes}${s.places ? ` / ${s.places} places` : ' affectés'}` : ''}</div></td>
+                  <td data-label="Présents">{s.termine ? `${s.presents ?? 0} / ${c.affectation ? s.affectes : c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
                   <td data-label="Rediffusion">{s.rediffusion ? <Rediffusion r={s.rediffusion} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
                   <td className="pile-actions"><span className="acts">
                     {(s.en_cours || s.id === prochaine) && <button className="btn small primary" onClick={() => nav(`/reunion/${s.id}`)}>{s.en_cours ? 'Rejoindre' : 'Démarrer'}</button>}
-                    {!s.termine && !s.en_cours && <button className="btn small" onClick={() => setEdit({ id: s.id, debut: toLocalInput(s.debut), duree_min: s.duree_min, titre: s.titre })}>Modifier</button>}
+                    {!s.termine && !s.en_cours && <button className="btn small" onClick={() => setEdit({ id: s.id, debut: toLocalInput(s.debut), duree_min: s.duree_min, titre: s.titre, groupe_id: s.groupe_id ?? '', places: s.places ?? '' })}>Modifier</button>}
                     {!s.termine && !s.en_cours && s.statut === 'programme' && <button className="btn small" onClick={() => annuler(s)}>Annuler</button>}
                   </span></td>
                 </tr>
@@ -173,7 +192,7 @@ function Seances({ c, setC, flash }) {
           </table>
         </div>
       )}
-      {c.seances.length > liste.length && <button className="lien-btn" onClick={() => setTout(true)}>Voir les {c.seances.length - liste.length} autres séances</button>}
+      {c.seances.length > liste.length && <button className="lien-btn" onClick={() => setTout(true)}>Voir les {c.seances.length - liste.length} autres sessions</button>}
     </section>
   );
 }
@@ -188,12 +207,12 @@ function Apprenants({ c, setC, flash }) {
     const bad = items.find((x) => !EMAIL.test(x));
     if (bad) { flash(`Adresse e-mail invalide : ${bad}`, true); return; }
     if (!items.length) return;
-    try { setC(await api.post(`/api/classes/${c.id}/apprenants`, items.map((email) => ({ email })))); setAjout(''); flash('Inscription envoyée par e-mail.'); } catch (e) { flash(e.message, true); }
+    try { setC(await api.post(`/api/classes/${c.id}/apprenants`, items.map((email) => ({ email })))); setAjout(''); flash('Inscription mise en file d’envoi : la progression s’affiche en haut de la page.'); } catch (e) { flash(e.message, true); }
   };
   const copier = async (a) => { await navigator.clipboard.writeText(a.lien); flash(`Lien de ${a.nom || a.email} copié.`); };
   const renvoyer = async (a) => {
     if (!(await confirm({ titre: `Renvoyer le lien à ${a.nom || a.email} ?`, message: 'L’apprenant reçoit de nouveau l’e-mail d’inscription avec son lien.', confirmer: 'Renvoyer' }))) return;
-    try { await api.post(`/api/classes/${c.id}/apprenants/${a.id}/renvoyer`); flash('E-mail renvoyé.'); } catch (e) { flash(e.message, true); }
+    try { await api.post(`/api/classes/${c.id}/apprenants/${a.id}/renvoyer`); flash('E-mail mis en file d’envoi.'); } catch (e) { flash(e.message, true); }
   };
   const retirer = async (a) => {
     if (!(await confirm({ titre: `Retirer ${a.nom || a.email} de la classe ?`, message: a.compte ? 'La classe disparaît de son espace.' : 'Son lien personnel cesse aussitôt de fonctionner.', confirmer: 'Retirer', danger: true }))) return;
@@ -201,7 +220,11 @@ function Apprenants({ c, setC, flash }) {
   };
   return (
     <section className="card">
-      <div className="card-head"><h2>Apprenants</h2></div>
+      <div className="card-head pile-tete"><h2>Apprenants</h2>
+        <span className="acts">
+          <Link className="btn small" to={`/classes/${c.id}/import`}>Importer (Excel)</Link>
+          <Link className="btn small" to={`/classes/${c.id}/affectation`}>Affectation aux sessions</Link>
+        </span></div>
       <div className="ajout-ligne">
         <input aria-label="Adresses e-mail des apprenants" placeholder="Compte Meet ou adresse e-mail (plusieurs : séparées par des virgules)" value={ajout} onChange={(e) => setAjout(e.target.value)} />
         <button className="btn small" onClick={ajouter}>Inscrire</button>
@@ -213,9 +236,10 @@ function Apprenants({ c, setC, flash }) {
             <tbody>
               {liste.map((a) => (
                 <tr key={a.id}>
-                  <td className="pile-plein"><b>{a.nom || a.email}</b><div className="muted small">{a.email}</div></td>
+                  <td className="pile-plein"><b>{a.nom || a.email}</b><div className="muted small">{a.email}
+                    {c.affectation ? ` · ${a.groupe_id ? `groupe ${c.groupes.find((g) => g.id === a.groupe_id)?.nom} · ` : ''}${a.nb_sessions} session${a.nb_sessions > 1 ? 's' : ''}` : ''}</div></td>
                   <td data-label="Accès"><span className={`badge ${a.compte ? '' : 'prog'}`}>{a.compte ? 'Compte Meet' : 'Externe'}</span></td>
-                  <td data-label="Assiduité" className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} séances` : '—'}</td>
+                  <td data-label="Assiduité" className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} sessions` : '—'}</td>
                   <td className="pile-actions"><span className="acts">
                     {a.compte ? <span className="muted small">connexion par son compte</span> : <>
                       <button className="btn small" onClick={() => copier(a)}>Copier le lien</button>
@@ -246,13 +270,13 @@ function Emargement({ c, flash }) {
   const corriger = async (l, statut) => {
     try { setE(await api.put(`/api/classes/${c.id}/seances/${sel}/emargement/${l.apprenant_id}`, { statut: statut === '' ? null : statut })); } catch (x) { flash(x.message, true); }
   };
-  if (!possibles.length) return <section className="card"><h2>Émargement</h2><p className="muted small" style={{ margin: 0 }}>Disponible dès la première séance.</p></section>;
+  if (!possibles.length) return <section className="card"><h2>Émargement</h2><p className="muted small" style={{ margin: 0 }}>Disponible dès la première session.</p></section>;
   return (
     <section className="card">
       <div className="card-head">
         <h2>Émargement</h2>
-        <select aria-label="Séance" value={sel || ''} onChange={(x) => setSel(Number(x.target.value))}>
-          {possibles.map((s) => <option key={s.id} value={s.id}>Séance {s.numero}</option>)}
+        <select aria-label="Session" value={sel || ''} onChange={(x) => setSel(Number(x.target.value))}>
+          {possibles.map((s) => <option key={s.id} value={s.id}>Session {s.numero}</option>)}
         </select>
       </div>
       {e && <>
@@ -273,7 +297,7 @@ function Emargement({ c, flash }) {
           <Link className="btn small" to={`/classes/${c.id}/emargement/${sel}`} target="_blank">Feuille à imprimer (PDF)</Link>
         </div>
         <p className="muted small" style={{ margin: 0 }}>
-          {e.en_cours ? 'Séance en cours : les chiffres évoluent. ' : ''}Présent à partir de {e.seuil} % de la séance ({fmt.duree(e.duree_reelle_min)}), d’après les heures d’arrivée et de départ, reconnexions cumulées.
+          {e.en_cours ? 'Session en cours : les chiffres évoluent. ' : ''}Présent à partir de {e.seuil} % de la session ({fmt.duree(e.duree_reelle_min)}), d’après les heures d’arrivée et de départ, reconnexions cumulées.
         </p>
       </>}
     </section>
@@ -309,7 +333,7 @@ function Supports({ c, setC, flash }) {
           return (
             <li key={s.id}>
               <span><a href={s.lien} download><b>{s.nom}</b></a> <span className="muted small">· {taille(s.taille)}</span></span>
-              <span className="acts">{seance && <span className="muted small">séance {seance.numero}</span>}<button className="btn small" aria-label={`Supprimer ${s.nom}`} onClick={() => supprimer(s)}>Supprimer</button></span>
+              <span className="acts">{seance && <span className="muted small">session {seance.numero}</span>}<button className="btn small" aria-label={`Supprimer ${s.nom}`} onClick={() => supprimer(s)}>Supprimer</button></span>
             </li>
           );
         })}
@@ -326,14 +350,14 @@ function FicheFormateur({ c, setC }) {
   const i = c.indicateurs;
   const p = c.prochaine;
   const archiver = async () => {
-    if (!(await confirm({ titre: `Archiver « ${c.nom} » ?`, message: 'Les séances à venir sont annulées et les apprenants prévenus par e-mail. Les liens personnels cessent de fonctionner.', confirmer: 'Archiver la classe', danger: true }))) return;
+    if (!(await confirm({ titre: `Archiver « ${c.nom} » ?`, message: 'Les sessions à venir sont annulées et les apprenants prévenus par e-mail. Les liens personnels cessent de fonctionner.', confirmer: 'Archiver la classe', danger: true }))) return;
     try { await api.del(`/api/classes/${c.id}`); nav('/classes'); } catch (e) { flash(e.message, true); }
   };
   // Suppression définitive : créateur ou administrateur (les co-formateurs archivent seulement)
   const supprimer = async () => {
     if (!(await confirm({
       titre: `Supprimer définitivement « ${c.nom} » ?`,
-      message: 'La classe et tout ce qui s’y rattache sont effacés : séances, apprenants, émargement, supports et rediffusions. Les apprenants des séances à venir sont prévenus par e-mail. Cette action ne peut pas être annulée : pour garder l’historique, archivez plutôt la classe.',
+      message: 'La classe et tout ce qui s’y rattache sont effacés : sessions, apprenants, émargement, supports et rediffusions. Les apprenants des sessions à venir sont prévenus par e-mail. Cette action ne peut pas être annulée : pour garder l’historique, archivez plutôt la classe.',
       confirmer: 'Supprimer définitivement', danger: true
     }))) return;
     try { await api.del(`/api/classes/${c.id}/definitivement`); nav('/classes'); } catch (e) { flash(e.message, true); }
@@ -346,22 +370,29 @@ function FicheFormateur({ c, setC }) {
           <h1 style={{ marginTop: 6 }}>{c.nom}</h1>
           <p className="muted" style={{ margin: '4px 0 0' }}>
             {i.terminees < i.seances ? <span className="badge live" style={{ marginRight: 8 }}>En cours</span> : <span className="badge" style={{ marginRight: 8 }}>Terminée</span>}
-            {i.seances} séance{i.seances > 1 ? 's' : ''} · Formateurs : {c.formateurs.map((f) => f.nom).join(', ')}
+            {i.seances} session{i.seances > 1 ? 's' : ''} · Formateurs : {c.formateurs.map((f) => f.nom).join(', ')}
           </p>
         </div>
         <div className="page-actions">
           <Link className="btn" to={`/classes/${c.id}/modifier`}>Modifier la classe</Link>
           <button className="btn" onClick={archiver}>Archiver</button>
           {c.peut_supprimer && <button className="btn danger" onClick={supprimer}>Supprimer</button>}
-          {p && <button className="btn primary" onClick={() => nav(`/reunion/${p.id}`)}>{p.en_cours ? `Rejoindre la séance ${p.numero}` : `Démarrer la séance ${p.numero}`}</button>}
+          {p && <button className="btn primary" onClick={() => nav(`/reunion/${p.id}`)}>{p.en_cours ? `Rejoindre la session ${p.numero}` : `Démarrer la session ${p.numero}`}</button>}
         </div>
       </div>
       {msg && <div className={msg.erreur ? 'error' : 'notice'} role={msg.erreur ? 'alert' : 'status'}>{msg.texte}</div>}
+      <BandeauEnvois classeId={c.id} />
+      {c.a_prevenir > 0 && (
+        <div className="notice" role="status">
+          Les sessions de {c.a_prevenir} apprenant{c.a_prevenir > 1 ? 's ont' : ' a'} changé depuis leur dernier e-mail.{' '}
+          <Link to={`/classes/${c.id}/affectation`}>Les prévenir depuis l’affectation</Link>
+        </div>
+      )}
 
       <div className="kpis classe-kpis">
         <div className="kpi"><div className="l">Apprenants inscrits</div><div className="v">{i.apprenants}</div><div className="s">{i.comptes} compte{i.comptes > 1 ? 's' : ''} Meet · {i.externes} externe{i.externes > 1 ? 's' : ''}</div></div>
-        <div className="kpi"><div className="l">Séances</div><div className="v">{i.terminees} / {i.seances}</div><div className="s">{p ? `prochaine : ${fmt.date(p.debut)}` : 'aucune à venir'}</div></div>
-        <div className="kpi"><div className="l">Assiduité moyenne</div><div className={`v ${i.assiduite != null && i.assiduite >= 75 ? 'txt-vert' : ''}`}>{i.assiduite == null ? '—' : `${i.assiduite} %`}</div><div className="s">présent = au moins {c.seuil_presence} % de la séance</div></div>
+        <div className="kpi"><div className="l">Sessions</div><div className="v">{i.terminees} / {i.seances}</div><div className="s">{p ? `prochaine : ${fmt.date(p.debut)}` : 'aucune à venir'}</div></div>
+        <div className="kpi"><div className="l">Assiduité moyenne</div><div className={`v ${i.assiduite != null && i.assiduite >= 75 ? 'txt-vert' : ''}`}>{i.assiduite == null ? '—' : `${i.assiduite} %`}</div><div className="s">présent = au moins {c.seuil_presence} % de la session</div></div>
         <div className="kpi"><div className="l">Rediffusions disponibles</div><div className="v">{i.rediffusions}</div><div className="s">téléchargeables {c.conservation_jours} jours</div></div>
       </div>
 
@@ -377,9 +408,9 @@ function FicheFormateur({ c, setC }) {
             <h2>Règles de la classe</h2>
             <ul className="regles">
               <li>Mode cours : seuls les formateurs publient caméra, micro et écran ; un apprenant parle quand on lui donne la parole.</li>
-              <li>{c.enregistrement_auto ? 'Enregistrement automatique de chaque séance, avec bandeau visible par tous.' : 'Pas d’enregistrement automatique : vous pouvez enregistrer depuis la séance.'}</li>
+              <li>{c.enregistrement_auto ? 'Enregistrement automatique de chaque session, avec bandeau visible par tous.' : 'Pas d’enregistrement automatique : vous pouvez enregistrer depuis la session.'}</li>
               <li>Rediffusion téléchargeable par les apprenants inscrits pendant {c.conservation_jours} jours, puis supprimée.</li>
-              <li>Présent à partir de {c.seuil_presence} % de la durée de la séance.</li>
+              <li>Présent à partir de {c.seuil_presence} % de la durée de la session.</li>
             </ul>
           </section>
         </div>
@@ -411,7 +442,7 @@ export function FeuilleEmargement() {
   return (
     <div className="feuille">
       <div className="feuille-actions"><button className="btn primary" onClick={() => window.print()}>Imprimer ou enregistrer en PDF</button></div>
-      <header className="feuille-tete"><Marque /><div><h1>Feuille d’émargement</h1><p>{e.classe} · Séance {e.numero}{e.titre ? ` · ${e.titre}` : ''}</p>
+      <header className="feuille-tete"><Marque /><div><h1>Feuille d’émargement</h1><p>{e.classe} · Session {e.numero}{e.titre ? ` · ${e.titre}` : ''}</p>
         <p>{fmt.date(e.debut)} · durée réelle {fmt.duree(e.duree_reelle_min)} · présent à partir de {e.seuil} %</p></div></header>
       <table className="t t-pile feuille-table">
         <thead><tr><th scope="col">Apprenant</th><th scope="col">E-mail</th><th scope="col">Accès</th><th scope="col">Durée</th><th scope="col">Statut</th></tr></thead>

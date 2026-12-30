@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, String, Text,
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint,
                         create_engine, event, inspect, text)
 from sqlalchemy.orm import (DeclarativeBase, Mapped, mapped_column,
                             relationship, sessionmaker)
@@ -72,12 +72,15 @@ class Room(Base):
     annule: Mapped[bool] = mapped_column(Boolean, default=False)
     rappel_envoye: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    # Séance d'une classe virtuelle (None pour une salle de réunion ordinaire)
+    # Session d'une classe virtuelle (None pour une salle de réunion ordinaire)
     classe_id: Mapped[int | None] = mapped_column(ForeignKey("classes.id"), nullable=True, index=True)
     # Mode cours : seuls les formateurs publient ; un apprenant parle quand on lui donne la parole
     mode_cours: Mapped[bool] = mapped_column(Boolean, default=False)
     # Arrière-plan proposé à l'arrivée : "" | flou-leger | flou-fort | image:<id>
     arriere_plan: Mapped[str] = mapped_column(String(40), default="")
+    # Session d'une classe : réservée à un groupe (None : tous), nombre de places des apprenants (None : sans limite)
+    groupe_id: Mapped[int | None] = mapped_column(ForeignKey("classe_groupes.id", ondelete="SET NULL"), nullable=True)
+    places: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     owner: Mapped[User] = relationship()
     classe: Mapped["Classe | None"] = relationship(back_populates="seances")
@@ -99,7 +102,7 @@ class RoomInvite(Base):
 
 
 class Meeting(Base):
-    """Une séance : du démarrage par l'organisateur jusqu'à la fin."""
+    """Une session : du démarrage par l'organisateur jusqu'à la fin."""
     __tablename__ = "meetings"
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"), index=True)
@@ -136,7 +139,7 @@ class WaitingEntry(Base):
 
 
 class Recording(Base):
-    """Enregistrement d'une séance (LiveKit Egress), conservé au plus 7 jours."""
+    """Enregistrement d'une session (LiveKit Egress), conservé au plus 7 jours."""
     __tablename__ = "recordings"
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"), index=True)
@@ -168,16 +171,19 @@ class SharedFile(Base):
 
 
 class Classe(Base):
-    """Classe virtuelle : formateurs, apprenants (comptes ou externes) et séances (des salles de réunions)."""
+    """Classe virtuelle : formateurs, apprenants (comptes ou externes) et sessions (des salles de réunions)."""
     __tablename__ = "classes"
     id: Mapped[int] = mapped_column(primary_key=True)
     nom: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    seuil_presence: Mapped[int] = mapped_column(Integer, default=75)  # % de la séance pour être « présent »
+    seuil_presence: Mapped[int] = mapped_column(Integer, default=75)  # % de la session pour être « présent »
     enregistrement_auto: Mapped[bool] = mapped_column(Boolean, default=True)
     arriere_plan: Mapped[str] = mapped_column(String(40), default="")
     archivee: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Affectation par session : False = chaque apprenant suit toutes les sessions (classes créées avant) ;
+    # True = un apprenant ne voit, ne rejoint et n'est compté que pour les sessions qui lui sont affectées.
+    affectation: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     owner: Mapped[User] = relationship()
@@ -185,6 +191,19 @@ class Classe(Base):
     apprenants: Mapped[list["ClasseApprenant"]] = relationship(back_populates="classe", cascade="all, delete-orphan",
                                                                order_by="ClasseApprenant.nom")
     seances: Mapped[list[Room]] = relationship(back_populates="classe", order_by="Room.debut")
+    groupes: Mapped[list[ClasseGroupe]] = relationship(back_populates="classe", cascade="all, delete-orphan",
+                                                          order_by="ClasseGroupe.nom")
+
+
+class ClasseGroupe(Base):
+    """Groupe d'apprenants d'une classe (A, B…) : donne les sessions par défaut de ses apprenants."""
+    __tablename__ = "classe_groupes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    classe_id: Mapped[int] = mapped_column(ForeignKey("classes.id"), index=True)
+    nom: Mapped[str] = mapped_column(String(40))
+    libelle: Mapped[str] = mapped_column(String(120), default="")
+
+    classe: Mapped[Classe] = relationship(back_populates="groupes")
 
 
 class ClasseFormateur(Base):
@@ -206,17 +225,79 @@ class ClasseApprenant(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     email: Mapped[str] = mapped_column(String(200))
     nom: Mapped[str] = mapped_column(String(160), default="")
+    organisation: Mapped[str] = mapped_column(String(160), default="")
+    groupe_id: Mapped[int | None] = mapped_column(ForeignKey("classe_groupes.id", ondelete="SET NULL"), nullable=True)
     token: Mapped[str] = mapped_column(String(80), unique=True, index=True, default=lambda: new_token(24))
     notifie_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # ses sessions ont changé depuis le dernier e-mail : à prévenir (« Enregistrer et prévenir »)
+    a_prevenir: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     classe: Mapped[Classe] = relationship(back_populates="apprenants")
     user: Mapped[User | None] = relationship()
+    groupe: Mapped[ClasseGroupe | None] = relationship()
+    affectations: Mapped[list[ClasseAffectation]] = relationship(back_populates="apprenant",
+                                                                   cascade="all, delete-orphan")
 
     @property
     def identity(self) -> str:
         """Identité LiveKit : celle du compte, ou « a<id> » pour un externe."""
         return f"u{self.user_id}" if self.user_id else f"a{self.id}"
+
+
+class ClasseAffectation(Base):
+    """Affectation d'un apprenant à une session : affecté, ou en liste d'attente (session complète).
+    source « groupe » : vient du groupe (recalculée quand le groupe ou la session change) ; « manuel » : choisie."""
+    __tablename__ = "classe_affectations"
+    __table_args__ = (UniqueConstraint("apprenant_id", "room_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    apprenant_id: Mapped[int] = mapped_column(ForeignKey("classe_apprenants.id", ondelete="CASCADE"), index=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id", ondelete="CASCADE"), index=True)
+    statut: Mapped[str] = mapped_column(String(10), default="affecte")  # affecte | attente
+    source: Mapped[str] = mapped_column(String(10), default="groupe")   # groupe | manuel
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    apprenant: Mapped[ClasseApprenant] = relationship(back_populates="affectations")
+
+
+class EnvoiLot(Base):
+    """Lot d'e-mails d'une classe ou d'une salle de réunion, envoyé par la file d'envoi (mailqueue.py)."""
+    __tablename__ = "envoi_lots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    libelle: Mapped[str] = mapped_column(String(200))
+    classe_id: Mapped[int | None] = mapped_column(ForeignKey("classes.id", ondelete="SET NULL"), nullable=True, index=True)
+    room_id: Mapped[int | None] = mapped_column(ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
+    cree_par: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    priorite: Mapped[str] = mapped_column(String(10), default="normal")  # urgent | normal
+    etat: Mapped[str] = mapped_column(String(12), default="en_cours")    # en_cours | pause | annule | termine
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    fin_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    messages: Mapped[list[EnvoiMessage]] = relationship(back_populates="lot", cascade="all, delete-orphan",
+                                                          order_by="EnvoiMessage.id")
+
+
+class EnvoiMessage(Base):
+    """Un e-mail de la file : contenu complet, état et essais. La base fait foi ; Redis ne porte que la file."""
+    __tablename__ = "envoi_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lot_id: Mapped[int] = mapped_column(ForeignKey("envoi_lots.id", ondelete="CASCADE"), index=True)
+    destinataire: Mapped[str] = mapped_column(String(200))
+    nom: Mapped[str] = mapped_column(String(160), default="")
+    sujet: Mapped[str] = mapped_column(String(300))
+    texte: Mapped[str] = mapped_column(Text)
+    html: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ics: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ics_methode: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    statut: Mapped[str] = mapped_column(String(10), default="file", index=True)  # file | cours | envoye | echec | annule
+    essais: Mapped[int] = mapped_column(Integer, default=0)
+    erreur: Mapped[str] = mapped_column(String(300), default="")
+    cible: Mapped[str] = mapped_column(String(40), default="")  # invite:<id> | apprenant:<id> : « notifié » à l'envoi
+    prochain_essai: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    envoye_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    lot: Mapped[EnvoiLot] = relationship(back_populates="messages")
 
 
 class ClasseSupport(Base):

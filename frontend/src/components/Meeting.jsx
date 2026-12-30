@@ -254,7 +254,7 @@ function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaitin
   );
 }
 
-// --- Mode cours (séances de classe) -------------------------------------------------------------
+// --- Mode cours (sessions de classe) -------------------------------------------------------------
 
 // Droits de publication du participant local : en mode cours, un apprenant ne publie qu'avec la parole
 function useParoleLocale() {
@@ -330,7 +330,7 @@ function PresenceDirecte({ roomId, classeId }) {
     <div className="panneau-liste" role="tabpanel" aria-label="Émargement en direct">
       <div className="item"><span>Apprenants connectés</span><b>{p.connectes} / {p.total}</b></div>
       {absents.length > 0 && <p className="small" style={{ margin: 0 }}>Absents à ce stade : {absents.map((a) => a.nom).join(', ')}</p>}
-      <p className="muted small" style={{ margin: 0 }}>La présence finale est calculée en fin de séance (présent à partir de {p.seuil} % de la durée, reconnexions cumulées).</p>
+      <p className="muted small" style={{ margin: 0 }}>La présence finale est calculée en fin de session (présent à partir de {p.seuil} % de la durée, reconnexions cumulées).</p>
     </div>
   );
 }

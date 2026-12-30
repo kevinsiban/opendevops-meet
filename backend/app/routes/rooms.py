@@ -116,7 +116,7 @@ def directory(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 @router.get("/rooms")
 def my_rooms(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    # les séances des classes virtuelles sont dans « Mes classes »
+    # les sessions des classes virtuelles sont dans « Mes classes »
     rooms = db.scalars(select(Room).where(Room.annule.is_(False), Room.classe_id.is_(None))
                        .order_by(Room.debut.is_(None), Room.debut))
     if user.role == "admin":
@@ -191,17 +191,15 @@ def update_room(room_id: int, data: RoomPatch, tasks: BackgroundTasks,
 
 @router.post("/rooms/{room_id}/notify")
 def resend_invitations(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Renvoie l'invitation à tous les invités (par exemple après un échec d'envoi)."""
+    """Renvoie l'invitation à tous les invités (par exemple après un échec d'envoi), par la file d'envoi :
+    renvoie le lot, dont la progression se suit sur /api/envois/{lot}."""
     room = managed_room(db, room_id, user)
     if not room.invites:
         raise HTTPException(400, "Cette salle de réunion n'a aucun invité.")
-    notify_room(room.id, "invitation")
-    db.expire_all()
-    room = db.get(Room, room_id)
-    sent = sum(1 for i in room.invites if i.notifie_at is not None)
-    if sent == 0:
-        raise HTTPException(502, "Aucune invitation n'est partie : consultez le journal de l'API (meet.mail).")
-    return {"envoyees": sent, "total": len(room.invites)}
+    lot = notify_room(room.id, "invitation", par=user.id)
+    if lot is None:
+        raise HTTPException(500, "Les invitations n'ont pas pu être préparées : consultez le journal de l'API (meet.mail).")
+    return {"lot": lot, "total": len(room.invites)}
 
 
 @router.delete("/rooms/{room_id}")
@@ -210,10 +208,10 @@ async def delete_room(room_id: int, tasks: BackgroundTasks, user: User = Depends
     """Supprime définitivement la salle de réunion : son organisateur ou un administrateur. Elle disparaît aussitôt
     (annulée, liens d'invitation désactivés) ; ensuite, en tâche de fond, les invités d'une réunion à venir sont
     prévenus, puis la salle est effacée avec ses réunions, présences, enregistrements et fichiers partagés
-    (fichiers compris). Refusé pendant une réunion en cours. Une séance de classe se supprime depuis sa classe."""
+    (fichiers compris). Refusé pendant une réunion en cours. Une session de classe se supprime depuis sa classe."""
     room = managed_room(db, room_id, user)
     if room.classe_id is not None:
-        raise HTTPException(400, "C'est une séance de classe : supprimez-la depuis la classe.")
+        raise HTTPException(400, "C'est une session de classe : supprimez-la depuis la classe.")
     if active_meeting(db, room):
         raise HTTPException(409, "Une réunion est en cours : terminez-la avant de supprimer la salle de réunion.")
     notify = bool(room.invites) and room.debut is not None and room.debut > utcnow() and not room.meetings
@@ -263,7 +261,7 @@ async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depen
         if prevenir:
             tasks.add_task(notify_room, room.id, "demarrage", prevenir)
         elif room.classe_id:
-            tasks.add_task(notify_room, room.id, "demarrage")  # séance : tous les apprenants
+            tasks.add_task(notify_room, room.id, "demarrage")  # session : tous les apprenants
         if room.enregistrement_auto:
             try:
                 await start_for(db, room, user)
@@ -378,7 +376,7 @@ class ModeCoursIn(BaseModel):
 @router.post("/rooms/{room_id}/mode-cours")
 async def set_mode_cours(room_id: int, data: ModeCoursIn, user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
-    """Active ou coupe le mode cours pendant la séance : les participants qui ne gèrent pas
+    """Active ou coupe le mode cours pendant la session : les participants qui ne gèrent pas
     la réunion perdent (ou retrouvent) le droit de publier. Les formateurs gardent tous leurs droits."""
     room = managed_room(db, room_id, user)
     room.mode_cours = data.actif

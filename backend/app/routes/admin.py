@@ -162,7 +162,7 @@ def delete_user(user_id: int, admin: User = Depends(require_admin), db: Session 
         raise HTTPException(400, "C'est le dernier administrateur actif : nommez-en un autre avant de le supprimer.")
     salles = db.scalars(select(Room).where(Room.owner_id == u.id, Room.classe_id.is_(None))).all()
     classes = db.scalars(select(Classe).where(Classe.owner_id == u.id)).all()
-    for r in db.scalars(select(Room).where(Room.owner_id == u.id)).all():   # salles et séances
+    for r in db.scalars(select(Room).where(Room.owner_id == u.id)).all():   # salles et sessions
         r.owner_id = admin.id
     for c in classes:
         c.owner_id = admin.id

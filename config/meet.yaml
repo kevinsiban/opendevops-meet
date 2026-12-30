@@ -37,3 +37,11 @@ defaults:
 # du serveur. 7 jours au maximum : une valeur plus grande est ramenée à 7.
 enregistrements:
   conservation_jours: 7
+
+# File d'envoi des e-mails des classes et des salles de réunions : débit vers le serveur
+# SMTP (e-mails par minute, 0 : sans limite), essais par e-mail et attente avant chaque
+# nouvel essai (minutes). Le débit ne s'applique que si smtp.enabled est vrai.
+file_envoi:
+  debit_par_minute: 20
+  essais: 3
+  delais_minutes: [2, 10, 30]

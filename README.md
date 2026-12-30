@@ -13,10 +13,10 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 ## Règles d'accès
 
 - **Membre** : rejoint les réunions auxquelles il est invité. Il ne crée pas de salle de réunion et ne démarre pas de réunion.
-- **Organisateur** : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses séances, invite, modère. Il ne voit que les salles de réunions qu'il a créées et les classes qu'il anime (créateur ou co-formateur).
-- **Formateur** : crée ses classes virtuelles, anime les séances, suit l'assiduité. Il ne voit que les classes qu'il anime (créateur ou co-formateur).
+- **Organisateur** : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses sessions, invite, modère. Il ne voit que les salles de réunions qu'il a créées et les classes qu'il anime (créateur ou co-formateur).
+- **Formateur** : crée ses classes virtuelles, anime les sessions, suit l'assiduité. Il ne voit que les classes qu'il anime (créateur ou co-formateur).
 - **Administrateur** : voit et gère toutes les salles de réunions, les comptes et les paramètres.
-- **Suppression d'une salle de réunion** (son organisateur ou un administrateur, aussi depuis Administration → Salles de réunions) : définitive, elle efface ses réunions passées, présences, enregistrements et fichiers partagés, fichiers compris. Les invités d'une réunion à venir sont prévenus. Refusée pendant une réunion en cours ; une séance de classe se supprime depuis sa classe.
+- **Suppression d'une salle de réunion** (son organisateur ou un administrateur, aussi depuis Administration → Salles de réunions) : définitive, elle efface ses réunions passées, présences, enregistrements et fichiers partagés, fichiers compris. Les invités d'une réunion à venir sont prévenus. Refusée pendant une réunion en cours ; une session de classe se supprime depuis sa classe.
 - **Suppression d'un compte** (administrateur, Administration → Utilisateurs → Actions) : ses salles de réunions et ses classes passent à l'administrateur qui supprime (réunions, enregistrements et apprenants conservés) ; ses inscriptions comme apprenant restent valables par son adresse e-mail ; il est retiré des classes qu'il co-anime. Impossible sur son propre compte. Pour une interruption temporaire, désactivez plutôt le compte.
 - **Invité externe** : pas de compte. Il reçoit par e-mail un lien et un code d'accès, puis attend en salle d'attente que l'organisateur l'admette.
 - Une réunion ne commence que lorsque l'organisateur (ou un administrateur) la démarre.
@@ -29,14 +29,16 @@ Ces règles sont appliquées par l'API, et pas seulement masquées dans l'interf
 
 Menu **Mes classes**. Une classe est créée par un **formateur** ou un **administrateur** ; ses co-formateurs (comptes formateur ou administrateur) la gèrent aussi.
 
-- **Séances** : créées en série (date de début, jours, heure, durée, nombre), puis ajoutées, déplacées ou annulées une à une. Chaque séance est une salle de réunion : démarrage par un formateur, rappel par e-mail, enregistrement, modération.
+- **Sessions** : créées en série (date de début, jours, heure, durée, nombre), puis ajoutées, déplacées ou annulées une à une. Chaque session est une salle de réunion : démarrage par un formateur, rappel par e-mail, enregistrement, modération.
 - **Apprenants** : un **compte Meet** retrouve la classe dans « Mes classes » ; un **externe** reçoit un **lien personnel** (`/c/…`) : pas de code, pas de salle d'attente, et sa présence est comptée à son nom. Retirer l'apprenant révoque le lien.
-- **Mode cours** (activé dans chaque séance, désactivable pendant la séance) : seuls les formateurs publient caméra, micro et écran. Un apprenant lève la main ; le formateur lui donne la parole (micro et caméra, ou micro seul) puis la reprend. La discussion reste ouverte à tous.
-- **Émargement** : présent à partir du seuil de la classe (75 % par défaut) de la durée réelle de la séance, reconnexions cumulées ; partiel en dessous ; absent sans connexion. Le formateur corrige un statut, exporte le CSV ou imprime la feuille (enregistrable en PDF par le navigateur). Pendant la séance, l'onglet **Présents** montre qui manque.
+- **Mode cours** (activé dans chaque session, désactivable pendant la session) : seuls les formateurs publient caméra, micro et écran. Un apprenant lève la main ; le formateur lui donne la parole (micro et caméra, ou micro seul) puis la reprend. La discussion reste ouverte à tous.
+- **Émargement** : présent à partir du seuil de la classe (75 % par défaut) de la durée réelle de la session, reconnexions cumulées ; partiel en dessous ; absent sans connexion. Le formateur corrige un statut, exporte le CSV ou imprime la feuille (enregistrable en PDF par le navigateur). Pendant la session, l'onglet **Présents** montre qui manque.
 - **Supports de cours** : déposés par les formateurs (50 Mo au plus par fichier), téléchargeables par les apprenants pendant toute la classe.
-- **Rediffusions** : si la classe enregistre ses séances (réglage par défaut), chaque apprenant inscrit télécharge la rediffusion pendant la durée de conservation des enregistrements (7 jours), puis le fichier est supprimé.
-- **Archiver** une classe annule ses séances à venir (les apprenants sont prévenus) et coupe les liens personnels.
-- **Supprimer** une classe (son créateur ou un administrateur ; les co-formateurs archivent seulement) l'efface définitivement avec tout ce qui s'y rattache : séances, réunions, présences, émargement, apprenants, supports, rediffusions et fichiers partagés, fichiers compris. Les apprenants des séances à venir sont prévenus. Refusé pendant une séance en cours.
+- **Rediffusions** : si la classe enregistre ses sessions (réglage par défaut), chaque apprenant inscrit télécharge la rediffusion pendant la durée de conservation des enregistrements (7 jours), puis le fichier est supprimé.
+- **Archiver** une classe annule ses sessions à venir (les apprenants sont prévenus) et coupe les liens personnels.
+- **Affectation aux sessions** (fiche de la classe > Apprenants > **Affectation aux sessions**) : quand tous les apprenants ne suivent pas toutes les sessions. Une **grille** apprenants × sessions (un clic affecte ou retire), une vue **par session** (glisser-déposer, ou menu « Déplacer vers » au clavier et sur téléphone) et les **groupes** (A, B…). Une session est ouverte à tous ou réservée à un groupe, avec un nombre de **places** : au-delà, l’apprenant passe en **liste d’attente** et le premier en attente prend la place qui se libère. Un retrait fait à la main n’est pas annulé par un changement de groupe. Dès la première affectation, un apprenant ne voit, ne rejoint, n’est convoqué, émargé et ne télécharge la rediffusion que pour ses sessions ; une classe créée avant garde le fonctionnement d’avant (toutes les sessions pour tous) jusqu’à ce premier changement. **Enregistrer et prévenir** écrit seulement aux apprenants dont les sessions ont changé. Export Excel des affectations.
+- **Import Excel ou CSV** (Apprenants > **Importer (Excel)**) : colonnes Nom, Prénom, E-mail (obligatoire), Organisation, Groupe, Sessions (« 1, 3, 5-8 » ou « toutes » ; vide : les sessions du groupe). Les colonnes sont reconnues d’après leur titre et se corrigent à la main. Chaque ligne est vérifiée (adresse invalide, doublon, déjà inscrit, compte Meet reconnu, groupe inconnu, session inconnue, session complète) et se corrige avant validation ; les lignes en erreur ne sont pas importées. Un modèle Excel de la classe se télécharge depuis la page d’import. Le fichier n’est pas gardé sur le serveur.
+- **Supprimer** une classe (son créateur ou un administrateur ; les co-formateurs archivent seulement) l'efface définitivement avec tout ce qui s'y rattache : sessions, réunions, présences, émargement, apprenants, supports, rediffusions et fichiers partagés, fichiers compris. Les apprenants des sessions à venir sont prévenus. Refusé pendant une session en cours.
 
 ## Effets de caméra
 
@@ -70,6 +72,15 @@ En production, Caddy obtient le certificat HTTPS auprès de Let's Encrypt par le
 - `config/meet.yaml` (production) et `config/meet.local.yaml` (essai sur le poste) contiennent l'adresse publique (`public_url`, par défaut `https://meet.opendevops-groupe.net`), le compte de messagerie (`smtp`), les limites par défaut et la durée de conservation des enregistrements. **Aucun secret dans ces fichiers.**
 - `.env` contient les secrets : clé de session, clé et secret LiveKit, mot de passe SMTP. Ce fichier est créé par `scripts/generer-secrets`, et il ne doit être ni partagé ni versionné (il est dans `.gitignore`).
 - Les limites (participants par salle de réunion, réunions simultanées, durée maximale, salle d'attente obligatoire, rappel) se modifient ensuite dans **Administration > Paramètres**.
+
+### File d'envoi des e-mails
+
+Les e-mails des salles de réunions et des classes (invitations, inscriptions, modifications, annulations, rappels, démarrages, affectations) passent par une **file d'envoi** : chaque envoi groupé est un lot dont la **barre de progression** s'affiche dans la fiche de la classe, la page de la salle de réunion et « Mes salles de réunions » (**Suivre l'envoi** : détail par destinataire, pause, reprise, annulation des envois restants, relance des échecs). Démarrages, rappels et annulations passent avant les autres. Chaque e-mail est essayé 3 fois (après 2, 10 puis 30 minutes) et n'est jamais envoyé deux fois. Le débit vers le serveur SMTP est limité (20 e-mails par minute par défaut, section `file_envoi` de `config/meet.yaml`).
+
+Deux modes :
+
+- **Sans Redis** (par défaut, `MEET_REDIS_URL` vide) : l'API envoie elle-même, depuis une file en mémoire. Les e-mails non partis sont repris au redémarrage de l'API (ils sont en base).
+- **Avec Redis** (réglage de production) : `MEET_REDIS_URL=redis://redis:6379/1` et `COMPOSE_PROFILES=file-redis` dans `.env`, puis `docker compose up -d --build` (le profil démarre le service worker). Le `.env` n'étant pas dans GitHub, `sh scripts/generer-secrets.sh --production` le crée sur le serveur à partir de `.env.example` (clés générées, `meet.yaml`, file Redis et worker) ; sur un `.env` existant, il garde les clés et ajoute seulement les réglages de production absents ou vides. `deploy/docker/install.sh` l'appelle. L'API met en file ; le service **worker** envoie (flux Redis avec groupe de consommateurs ; un worker arrêté voit ses e-mails repris au bout de 5 minutes). Le service redis garde ses données (journal AOF, volume `redis_data`). Les deux réglages vont ensemble : ne lancez pas le worker sans `MEET_REDIS_URL`, ni l'inverse. Le worker partage `data/meet.db` avec l'API : sur Docker Desktop (Windows), restez de préférence sans Redis, le partage d'une base SQLite entre deux conteneurs y étant moins sûr.
 
 ## Essai sur votre poste Windows
 
@@ -444,7 +455,7 @@ Si `docker version` affiche `OS/Arch: windows/amd64` dans la section `Server`, p
 
 ## Exploitation
 
-- **Sauvegarde** : `data/meet.db` (comptes, salles de réunions, classes, émargements, historique), `data/supports/` (supports de cours) et `data/arriere-plans/` (catalogue d’arrière-plans). Les enregistrements sont temporaires et ne se sauvegardent pas.
+- **Sauvegarde** : `data/meet.db` (comptes, salles de réunions, classes, émargements, affectations, historique des envois d'e-mails), `data/supports/` (supports de cours) et `data/arriere-plans/` (catalogue d’arrière-plans). Les enregistrements sont temporaires et ne se sauvegardent pas.
 - **Mot de passe oublié** : un administrateur envoie un nouveau lien depuis **Comptes > Actions**. La commande `creer-admin` remet aussi un mot de passe administrateur.
 - **Purge des enregistrements** : automatique, vérifiée chaque minute par l'API.
 - **Tests** : `cd backend && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest`.

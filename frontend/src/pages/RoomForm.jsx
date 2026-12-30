@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, colorFor, fromLocalInput, initials, toLocalInput } from '../api.js';
 import { useConfirm } from '../components/Dialog.jsx';
+import { BandeauEnvois } from '../components/Envois.jsx';
 import { RecordingLine } from '../components/Recording.jsx';
 import { useAuth } from '../auth.jsx';
 import { ChoixArrierePlan } from './ClasseForm.jsx';
@@ -107,7 +108,7 @@ export default function RoomForm({ adminBack = false }) {
     setErr(''); setOk('');
     try {
       const r = await api.post(`/api/rooms/${id}/notify`);
-      setOk(r.envoyees === r.total ? `Invitation renvoyée aux ${r.total} invités.` : `Invitation renvoyée à ${r.envoyees} invités sur ${r.total} : voir le journal de l’API pour les autres.`);
+      setOk(`${r.total} invitation${r.total > 1 ? 's' : ''} mise${r.total > 1 ? 's' : ''} en file d’envoi : la progression s’affiche ci-dessous.`);
       setSaved(await api.get(`/api/rooms/${id}`));
     } catch (ex) { setErr(ex.message); }
   };
@@ -123,6 +124,7 @@ export default function RoomForm({ adminBack = false }) {
       </div>
       {err && <div className="error" role="alert">{err}</div>}
       {ok && <div className="notice" role="status">{ok}</div>}
+      {editing && <BandeauEnvois roomId={id} />}
       <form onSubmit={submit} className="row">
         <div className="wide" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <section className="card">

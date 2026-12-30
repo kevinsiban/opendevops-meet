@@ -7,8 +7,8 @@ import { useConfirm } from '../components/Dialog.jsx';
 import { Apercu, Fin, MeetingRoom, useAppareils } from '../components/Meeting.jsx';
 import { useEffet } from '../effets.js';
 
-// « Kubernetes — administration · séance 4 » pour une séance de classe
-export const titreSalon = (r) => (r?.classe ? `${r.classe.nom} · séance ${r.classe.numero ?? ''}`.trim() : r?.nom);
+// « Kubernetes — administration · session 4 » pour une session de classe
+export const titreSalon = (r) => (r?.classe ? `${r.classe.nom} · session ${r.classe.numero ?? ''}`.trim() : r?.nom);
 
 function Entete({ children }) {
   return <header className="topbar simple"><Marque />{children}</header>;
@@ -53,9 +53,9 @@ export function MemberJoin() {
   const enter = async (e) => {
     e?.preventDefault();
     if (room.peut_gerer && room.statut !== 'en_cours' && !(await confirm(room.classe ? {
-      titre: `Démarrer la séance ${room.classe.numero ?? ''} ?`.replace('  ', ' '),
-      message: `Les apprenants reçoivent un e-mail et entrent directement, en mode cours${room.enregistrement_auto ? ' ; la séance est enregistrée' : ''}.`,
-      confirmer: 'Démarrer la séance',
+      titre: `Démarrer la session ${room.classe.numero ?? ''} ?`.replace('  ', ' '),
+      message: `Les apprenants reçoivent un e-mail et entrent directement, en mode cours${room.enregistrement_auto ? ' ; la session est enregistrée' : ''}.`,
+      confirmer: 'Démarrer la session',
     } : {
       titre: `Démarrer « ${room.nom} » ?`,
       message: `La réunion s’ouvre maintenant : ${room.nb_invites ? 'les invités reçoivent un e-mail, les externes entrent après votre accord en salle d’attente.' : 'les participants pourront entrer.'}`,
@@ -96,7 +96,7 @@ export function MemberJoin() {
       : room.classe ? 'Vous animez' : room.organisateur.id === user.id ? 'Vous organisez' : 'Vous gérez cette réunion';
     return <MeetingRoom conn={conn} title={titreSalon(room)} roomId={room.id} manage={room.peut_gerer} choices={choices} onLeave={quitter} badge={badge} depuis={conn.salon?.en_cours_depuis} effet={effet} />;
   }
-  const objet = room?.classe ? 'la séance' : 'la réunion';
+  const objet = room?.classe ? 'la session' : 'la réunion';
   const libelle = room?.peut_gerer && room.statut !== 'en_cours' ? `Démarrer ${objet}` : `Rejoindre ${objet}`;
   return (
     <div className="prejoin-page">

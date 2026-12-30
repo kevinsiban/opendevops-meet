@@ -14,7 +14,7 @@ export default function AdminClasses() {
   const supprimer = async (c) => {
     if (!(await confirm({
       titre: `Supprimer définitivement « ${c.nom} » ?`,
-      message: 'La classe et tout ce qui s’y rattache sont effacés : séances, apprenants, émargement, supports et rediffusions. Les apprenants des séances à venir sont prévenus par e-mail. Cette action ne peut pas être annulée.',
+      message: 'La classe et tout ce qui s’y rattache sont effacés : sessions, apprenants, émargement, supports et rediffusions. Les apprenants des sessions à venir sont prévenus par e-mail. Cette action ne peut pas être annulée.',
       confirmer: 'Supprimer définitivement', danger: true
     }))) return;
     setErr('');
@@ -30,7 +30,7 @@ export default function AdminClasses() {
       {err && <div className="error">{err}</div>}
       <section className="card flush">
         <table className="t t-pile">
-          <thead><tr><th>Classe</th><th>Formateur</th><th>Apprenants</th><th>Séances</th><th>Prochaine séance</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Classe</th><th>Formateur</th><th>Apprenants</th><th>Sessions</th><th>Prochaine session</th><th>Actions</th></tr></thead>
           <tbody>
             {classes && classes.length === 0 && <tr><td colSpan={6} className="muted vide">Aucune classe.</td></tr>}
             {(classes || []).map((c) => (
@@ -38,8 +38,8 @@ export default function AdminClasses() {
                 <td className="pile-plein"><b>{c.nom}</b>{c.description && <span className="sub">{c.description}</span>}</td>
                 <td data-label="Formateur">{c.formateur}</td>
                 <td data-label="Apprenants">{c.nb_apprenants}</td>
-                <td data-label="Séances">{c.nb_terminees} / {c.nb_seances}</td>
-                <td data-label="Prochaine séance">{c.prochaine?.en_cours ? <span className="badge live">En cours</span> : c.prochaine ? fmt.short(c.prochaine.debut) : <span className="muted">Aucune</span>}</td>
+                <td data-label="Sessions">{c.nb_terminees} / {c.nb_seances}</td>
+                <td data-label="Prochaine session">{c.prochaine?.en_cours ? <span className="badge live">En cours</span> : c.prochaine ? fmt.short(c.prochaine.debut) : <span className="muted">Aucune</span>}</td>
                 <td className="pile-actions"><div className="acts">
                   <button className="btn small" onClick={() => nav(`/classes/${c.id}/modifier`)}>Modifier</button>
                   <button className="btn small primary" onClick={() => nav(`/classes/${c.id}`)}>Ouvrir</button>

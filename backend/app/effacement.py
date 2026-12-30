@@ -1,6 +1,6 @@
-"""Suppression définitive des salles de réunions et des séances de classe, fichiers compris.
+"""Suppression définitive des salles de réunions et des sessions de classe, fichiers compris.
 
-Une salle de réunion (ou une séance) emporte avec elle : ses invitations, ses réunions et leurs présences, la salle
+Une salle de réunion (ou une session) emporte avec elle : ses invitations, ses réunions et leurs présences, la salle
 d'attente, ses enregistrements (fichiers MP4 compris), les fichiers partagés dans la discussion et les corrections
 d'émargement. Les supports d'une classe sont effacés par la classe (routes/classes.py, effacer_classe).
 """
@@ -27,7 +27,7 @@ log = logging.getLogger("meet.effacement")
 
 
 def effacer_seance(db: Session, r: Room) -> None:
-    """Efface une salle de réunion ou une séance et tout ce qui s'y rattache (sans valider la transaction)."""
+    """Efface une salle de réunion ou une session et tout ce qui s'y rattache (sans valider la transaction)."""
     from .routes.files import files_dir
     dossier_rec = Path(get_settings().recordings.dossier)
     for rec in db.scalars(select(Recording).where(Recording.room_id == r.id)).all():

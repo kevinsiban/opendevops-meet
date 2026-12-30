@@ -3,7 +3,7 @@
 // - La bibliothèque @livekit/track-processors (chargée à la demande) découpe la personne avec le
 //   modèle MediaPipe « selfie segmenter ». Ses fichiers sont servis par Meet (/mediapipe/…, copiés à la
 //   compilation) ; à défaut, la bibliothèque les prend sur ses serveurs d'origine.
-// - Le choix est gardé dans le navigateur : par salle de réunion (ou séance de classe), et le dernier choix sert
+// - Le choix est gardé dans le navigateur : par salle de réunion (ou session de classe), et le dernier choix sert
 //   de valeur par défaut ailleurs. « Mon image » reste dans le navigateur, elle n'est jamais envoyée.
 // - Ordre de priorité à l'arrivée : choix fait pour cette salle de réunion > fond par défaut de la salle de réunion ou de la classe
 //   > dernier choix ailleurs > flou par défaut pour les invités externes (si l'administrateur l'a activé).

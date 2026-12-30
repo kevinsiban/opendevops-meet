@@ -20,7 +20,7 @@ def make_token(room: Room, identity: str, name: str, *, admin: bool, ttl_hours: 
     s = get_settings()
     sources = ALL_SOURCES if (admin or room.partage_ecran_tous) else AUDIO_VIDEO
     # Mode cours : un apprenant entre sans pouvoir publier ; le formateur lui donne la parole
-    # (micro, ou micro et caméra) depuis la séance. La discussion et la main levée restent possibles.
+    # (micro, ou micro et caméra) depuis la session. La discussion et la main levée restent possibles.
     publier = admin or not room.mode_cours
     grants = api.VideoGrants(
         room_join=True,

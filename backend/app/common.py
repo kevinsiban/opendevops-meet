@@ -78,7 +78,7 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
 
 
 def seance_numero(room: Room) -> int | None:
-    """Numéro d'une séance dans sa classe (ordre chronologique, séances annulées exclues)."""
+    """Numéro d'une session dans sa classe (ordre chronologique, sessions annulées exclues)."""
     if not room.classe:
         return None
     actives = [r for r in room.classe.seances if not r.annule]

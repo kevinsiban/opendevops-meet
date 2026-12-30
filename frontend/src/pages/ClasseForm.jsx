@@ -14,7 +14,7 @@ function demain() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// Séances régulières : à partir d'une date, les jours cochés, à l'heure donnée
+// Sessions régulières : à partir d'une date, les jours cochés, à l'heure donnée
 export function calendrier({ date, heure, jours, nombre }) {
   const out = [];
   if (!date || !heure || !jours.length || nombre < 1) return out;
@@ -94,7 +94,7 @@ export default function ClasseForm() {
       const n = apprenants.length;
       const ok = await confirm({
         titre: `Créer la classe « ${c.nom || 'sans nom'} » ?`,
-        message: `${seances.length} séance${seances.length > 1 ? 's' : ''} programmée${seances.length > 1 ? 's' : ''}. ${n ? `${n} apprenant${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} un e-mail avec ${n > 1 ? 'leur' : 'son'} lien.` : 'Vous pourrez inscrire les apprenants ensuite.'}`,
+        message: `${seances.length} session${seances.length > 1 ? 's' : ''} programmée${seances.length > 1 ? 's' : ''}. ${n ? `${n} apprenant${n > 1 ? 's' : ''} recevr${n > 1 ? 'ont' : 'a'} un e-mail avec ${n > 1 ? 'leur' : 'son'} lien.` : 'Vous pourrez inscrire les apprenants ensuite.'}`,
         confirmer: 'Créer la classe',
       });
       if (!ok) return;
@@ -126,20 +126,20 @@ export default function ClasseForm() {
               <textarea rows={3} value={c.description} onChange={(e) => set('description', e.target.value)} />
             </label>
             <div className="grid2">
-              <label className="field">Présent à partir de (% de la séance)
+              <label className="field">Présent à partir de (% de la session)
                 <input type="number" min={10} max={100} value={c.seuil_presence} onChange={(e) => set('seuil_presence', e.target.value)} />
               </label>
               <ChoixArrierePlan value={c.arriere_plan} onChange={(v) => set('arriere_plan', v)} />
             </div>
             <label className="switch-row" style={{ borderTop: '1px solid #EFEDE7' }}>
-              <span><b>Enregistrer chaque séance</b><span className="help">Les apprenants inscrits téléchargent la rediffusion pendant 7 jours, puis elle est supprimée. Un bandeau l’indique à tous pendant la séance.</span></span>
+              <span><b>Enregistrer chaque session</b><span className="help">Les apprenants inscrits téléchargent la rediffusion pendant 7 jours, puis elle est supprimée. Un bandeau l’indique à tous pendant la session.</span></span>
               <input type="checkbox" role="switch" checked={c.enregistrement_auto} onChange={(e) => set('enregistrement_auto', e.target.checked)} />
             </label>
           </section>
 
           {!editing && (
             <section className="card">
-              <h2>Séances</h2>
+              <h2>Sessions</h2>
               <div className="grid3">
                 <label className="field">À partir du<input type="date" value={rythme.date} onChange={(e) => setRythme({ ...rythme, date: e.target.value })} required /></label>
                 <label className="field">Heure<input type="time" value={rythme.heure} onChange={(e) => setRythme({ ...rythme, heure: e.target.value })} required /></label>
@@ -156,7 +156,7 @@ export default function ClasseForm() {
                     })}
                   </div>
                 </fieldset>
-                <label className="field">Nombre de séances<input type="number" min={0} max={200} value={rythme.nombre} onChange={(e) => setRythme({ ...rythme, nombre: Number(e.target.value) })} /></label>
+                <label className="field">Nombre de sessions<input type="number" min={0} max={200} value={rythme.nombre} onChange={(e) => setRythme({ ...rythme, nombre: Number(e.target.value) })} /></label>
               </div>
               {seances.length > 0 && (
                 <ol className="liste-seances">
@@ -164,13 +164,13 @@ export default function ClasseForm() {
                     <li key={d}>
                       <span className="num">{i + 1}</span>
                       <span className="quand">{fmt.jourHeure(d, Number(rythme.duree))}</span>
-                      <input aria-label={`Titre de la séance ${i + 1}`} placeholder="Titre (facultatif)" value={titres[d] || ''} onChange={(e) => setTitres({ ...titres, [d]: e.target.value })} />
-                      <button type="button" className="btn small" onClick={() => setRetirees([...retirees, d])} aria-label={`Retirer la séance ${i + 1}`}>Retirer</button>
+                      <input aria-label={`Titre de la session ${i + 1}`} placeholder="Titre (facultatif)" value={titres[d] || ''} onChange={(e) => setTitres({ ...titres, [d]: e.target.value })} />
+                      <button type="button" className="btn small" onClick={() => setRetirees([...retirees, d])} aria-label={`Retirer la session ${i + 1}`}>Retirer</button>
                     </li>
                   ))}
                 </ol>
               )}
-              <p className="help" style={{ margin: 0 }}>Vous pourrez ajouter, déplacer ou annuler des séances depuis la fiche de la classe.</p>
+              <p className="help" style={{ margin: 0 }}>Vous pourrez ajouter, déplacer ou annuler des sessions depuis la fiche de la classe.</p>
             </section>
           )}
         </div>

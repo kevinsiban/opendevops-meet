@@ -646,7 +646,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .side .foot a.retour::before { display: none; }
 
 /* --- Classes virtuelles : petits écrans ------------------------------------------------------- */
-/* Aperçu des séances (nouvelle classe) : n°, date sur une ligne ; titre et « Retirer » sur la suivante */
+/* Aperçu des sessions (nouvelle classe) : n°, date sur une ligne ; titre et « Retirer » sur la suivante */
 @media (max-width: 900px) {
   .liste-seances li { grid-template-columns: 24px minmax(0, 1fr) auto; row-gap: 4px; }
   .liste-seances li .quand { grid-column: 2 / -1; }
@@ -664,7 +664,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   .grid3 > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   /* jours de la semaine : à la ligne dans un formulaire, pas de défilement hors de la carte */
   .field .chips { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; }
-  /* « Mes classes » : les cartes gardent séances, formateur et prochaine séance */
+  /* « Mes classes » : les cartes gardent sessions, formateur et prochaine session */
   .room-card.classe-card p { display: block; }
   /* tableaux de la classe et feuille d'émargement : une carte par ligne, libellés à gauche */
   .t.t-pile thead { display: none; }
@@ -689,4 +689,111 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   .feuille { padding: 16px; }
   .feuille-tete { flex-direction: column; gap: 12px; }
   .feuille-actions .btn { width: 100%; }
+}
+
+/* --- File d'envoi : barre de progression, bandeau, suivi ---------------------------------------- */
+.barre-envoi { display: flex; height: 10px; border-radius: 5px; background: #EBEBEB; overflow: hidden; }
+.barre-envoi.fine { height: 6px; }
+.barre-envoi i { display: block; height: 100%; transition: width .4s ease; }
+.barre-envoi i.ok, .envoi-legende i.ok { background: var(--vert); }
+.barre-envoi i.ko, .envoi-legende i.ko { background: var(--rouge); }
+.barre-envoi i.cours, .envoi-legende i.cours { background: var(--orange-vif); }
+.envoi-legende i.file { background: #D1D1D1; }
+.envoi-legende { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--texte-2); }
+.envoi-legende span { display: inline-flex; align-items: center; gap: 6px; }
+.envoi-legende i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.envoi-chiffre { display: flex; align-items: baseline; gap: 8px; }
+.envoi-chiffre b { font-family: var(--titre); font-size: 32px; font-weight: 600; }
+.envoi-pc { margin-left: auto; font-weight: 600; font-size: 18px; }
+.bandeau-envois { display: flex; flex-direction: column; gap: 8px; }
+.bandeau-envoi { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) auto; align-items: center; gap: 16px;
+  background: #fff; border: 1px solid var(--bord); border-left: 3px solid var(--orange-vif); border-radius: 6px; padding: 10px 14px; }
+.bandeau-envoi-texte { display: flex; flex-direction: column; min-width: 0; }
+.bandeau-envoi-texte b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suivi-envoi { display: flex; flex-direction: column; gap: 20px; }
+.onglets-filtre { display: flex; gap: 4px; flex-wrap: wrap; }
+.onglet { border: 1px solid var(--bord-champ); background: #fff; border-radius: 16px; height: 30px; padding: 0 12px; font: inherit; font-size: 13px; cursor: pointer; color: var(--texte-2); }
+.onglet.actif { background: var(--noir); border-color: var(--noir); color: #fff; font-weight: 600; }
+.onglet:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+
+/* --- Affectation aux sessions ------------------------------------------------------------------- */
+.af-barre { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.af-barre .input { min-width: 200px; }
+.af-wrap { background: #fff; border: 1px solid var(--bord); border-radius: 8px; }
+.af-grille { border-collapse: separate; border-spacing: 0; min-width: 100%; }
+.af-grille th, .af-grille td { border-bottom: 1px solid #F0F0F0; }
+.af-grille .af-nom { position: sticky; left: 0; background: #fff; z-index: 1; text-align: left; min-width: 200px; max-width: 260px; }
+.af-grille th.af-nom span { display: block; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-tete { min-width: 96px; text-align: center; vertical-align: top; }
+.af-tete > * { display: block; margin: 2px auto; }
+.af-tete .badge { display: inline-flex; }
+.af-tete .lien-btn b { font-size: 16px; }
+.af-tete.passee { opacity: .55; }
+.af-theme { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.places { font-size: 12px; font-weight: 600; color: var(--texte-2); }
+.places.pleine { color: var(--rouge); }
+.af-groupe th { background: var(--sable); text-align: left; font-weight: 400; }
+.af-groupe th > span:first-child { position: sticky; left: 12px; }
+.af-groupe .acts { float: right; }
+.af-groupe select { height: 28px; border: 1px solid var(--bord-champ); border-radius: 4px; font: inherit; font-size: 13px; }
+.af-cell { text-align: center; padding: 4px !important; }
+.af-case { width: 34px; height: 30px; border-radius: 4px; border: 1px dashed #C8C8C8; background: #fff; font: inherit; font-weight: 700; cursor: pointer; color: var(--vert-texte); }
+.af-case.affecte { border: 1px solid #BFD9B2; background: var(--vert-pale); }
+.af-case.affecte.manuel { border: 2px solid var(--vert); }
+.af-case.attente { border: 1px solid #F2C6A3; background: var(--orange-pale); color: var(--orange-fonce); font-size: 12px; }
+.af-case:hover:not(:disabled) { border-color: var(--orange); }
+.af-case:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.af-case:disabled { cursor: default; opacity: .6; }
+.af-legende .af-case { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 22px; cursor: default; vertical-align: middle; }
+.af-total { text-align: center; font-weight: 600; }
+.reglage-session { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; background: #fff; border: 1px solid var(--orange-vif); border-radius: 8px; padding: 14px 16px; }
+.reglage-session > b { flex-basis: 100%; }
+.reglage-session .muted { flex-basis: 100%; }
+.af-sessions { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+.af-colonne { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 16px; }
+.af-cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+.af-carte { gap: 10px; }
+.af-carte.pleine { border-top: 3px solid var(--rouge); }
+.af-carte.passee { opacity: .6; }
+.af-carte-tete { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.af-depot.survol, .af-carte.survol, .import-depot.survol { outline: 2px dashed var(--orange); outline-offset: -2px; background: var(--orange-pale); }
+.af-depot-ici { border: 1px dashed var(--bord-champ); border-radius: 6px; padding: 8px; text-align: center; font-size: 12px; color: var(--texte-3); }
+.puces { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.puce { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--bord); background: #fff; border-radius: 16px; padding: 2px 4px 2px 2px; cursor: grab; max-width: 100%; }
+.puce:active { cursor: grabbing; }
+.puce-ini { width: 24px; height: 24px; border-radius: 50%; background: var(--noir-2); color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.puce-nom { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.puce-menu { border: 0; background: transparent; font: inherit; font-size: 13px; width: 26px; cursor: pointer; color: var(--texte-3); }
+
+/* --- Import -------------------------------------------------------------------------------------- */
+.etapes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.etapes li { display: inline-flex; align-items: center; gap: 8px; color: var(--texte-3); font-weight: 600; font-size: 13px; }
+.etapes li span { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--bord-champ); display: inline-flex; align-items: center; justify-content: center; background: #fff; }
+.etapes li.active { color: var(--texte); }
+.etapes li.active span { background: var(--orange); border-color: var(--orange); color: #fff; }
+.etapes li.faite span { background: var(--vert); border-color: var(--vert); color: #fff; }
+.import-zone { display: flex; flex-direction: column; align-items: center; gap: 10px; border: 2px dashed var(--bord-champ); border-radius: 8px; padding: 28px 16px; text-align: center; }
+.import-corr { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.import-resume { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; }
+.import-resume b { font-size: 18px; margin-right: 4px; }
+.ligne-erreur td { background: var(--rouge-pale); }
+.case-option { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.case-option input { width: 18px; height: 18px; accent-color: var(--orange); flex: none; }
+
+@media (max-width: 900px) {
+  .af-sessions { grid-template-columns: 1fr; }
+  .af-colonne { position: static; }
+}
+@media (max-width: 600px) {
+  .bandeau-envoi { grid-template-columns: 1fr; gap: 8px; }
+  .bandeau-envoi .btn { justify-self: start; }
+  .af-barre .input { min-width: 0; flex: 1 1 100%; }
+  .af-grille .af-nom { min-width: 140px; max-width: 160px; }
+  .af-groupe .acts { float: none; display: flex; margin-top: 6px; }
+  .envoi-chiffre b { font-size: 26px; }
+}
+@media (max-width: 600px) {
+  .card-head.pile-tete { flex-wrap: wrap; }
+  .card-head.pile-tete .acts { flex-wrap: wrap; flex: 1 1 100%; }
+  .card-head:has(.onglets-filtre) { flex-wrap: wrap; }
 }

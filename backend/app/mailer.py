@@ -212,17 +212,23 @@ def utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
+def preparer_invitation(room: Room, to: str, nom: str, kind: str = "invitation"):
+    """E-mail d'une salle de réunion et son fichier d'agenda : (Email, ics) ou None si la mise en forme échoue."""
     try:
         m = build_room_email(room, nom, kind)
         ics = None
         if room.debut and kind in ("invitation", "modification", "annulation"):
             method = "CANCEL" if kind == "annulation" else "REQUEST"
             ics = (_ics(room, method, {"invitation": 0, "modification": 1, "annulation": 2}[kind]), method)
+        return m, ics
     except Exception:  # aucune erreur de mise en forme ne doit passer sous silence
         log.exception("Échec de préparation de l'e-mail « %s » pour %s", kind, to)
-        return False
-    return send_email(to, m, ics)
+        return None
+
+
+def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
+    p = preparer_invitation(room, to, nom, kind)
+    return send_email(to, p[0], p[1]) if p else False
 
 
 # --- Classes virtuelles -------------------------------------------------------------
@@ -236,7 +242,7 @@ def lien_apprenant(a) -> str:
 def _seance_libelle(room: Room) -> str:
     from .common import seance_numero
     n = seance_numero(room)
-    return f"Séance {n}" + (f" · {room.description}" if room.description else "") if n else (room.description or room.nom)
+    return f"Session {n}" + (f" · {room.description}" if room.description else "") if n else (room.description or room.nom)
 
 
 def build_seance_email(room: Room, a, kind: str) -> T.Email:
@@ -248,46 +254,83 @@ def build_seance_email(room: Room, a, kind: str) -> T.Email:
     perso = [] if a.user_id else ["Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas."]
     if kind == "demarrage":
         return T.Email(
-            sujet=f"La séance a commencé : {classe.nom}", sur_titre="Séance en cours", titre="La séance a commencé",
+            sujet=f"La session a commencé : {classe.nom}", sur_titre="Session en cours", titre="La session a commencé",
             salutation=T.salutation(a.nom),
-            intro=f"{formateur} vient de démarrer la séance « {libelle} ». Vous pouvez la rejoindre dès maintenant.",
-            lignes=[("Classe", classe.nom), ("Séance", libelle)],
-            bouton=T.Bouton("Rejoindre la séance", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
+            intro=f"{formateur} vient de démarrer la session « {libelle} ». Vous pouvez la rejoindre dès maintenant.",
+            lignes=[("Classe", classe.nom), ("Session", libelle)],
+            bouton=T.Bouton("Rejoindre la session", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
             notes=perso, raison=raison, accent=T.VERT, couleur_sur_titre="#3F6B1F")
     if kind == "annulation":
         return T.Email(
-            sujet=f"Séance annulée : {classe.nom}", sur_titre="Séance annulée", titre=libelle,
-            salutation=T.salutation(a.nom), intro="Cette séance de la classe est annulée.",
+            sujet=f"Session annulée : {classe.nom}", sur_titre="Session annulée", titre=libelle,
+            salutation=T.salutation(a.nom), intro="Cette session de la classe est annulée.",
             lignes=[("Classe", classe.nom)] + ([("Date prévue", f"{jour_fr(room.debut)} · {heures_fr(room)}")] if room.debut else []),
             raison=raison, accent=T.ROUGE, couleur_sur_titre=T.ROUGE)
-    titre = "Votre séance commence bientôt" if kind == "rappel" else libelle
+    titre = "Votre session commence bientôt" if kind == "rappel" else libelle
     return T.Email(
-        sujet=(f"Rappel : {classe.nom}, {libelle}" if kind == "rappel" else f"Séance modifiée : {classe.nom}"),
-        sur_titre="Rappel" if kind == "rappel" else "Séance modifiée", titre=titre, salutation=T.salutation(a.nom),
-        intro=f"Séance « {libelle} » de la classe « {classe.nom} ».",
+        sujet=(f"Rappel : {classe.nom}, {libelle}" if kind == "rappel" else f"Session modifiée : {classe.nom}"),
+        sur_titre="Rappel" if kind == "rappel" else "Session modifiée", titre=titre, salutation=T.salutation(a.nom),
+        intro=f"Session « {libelle} » de la classe « {classe.nom} ».",
         lignes=_quand(room) + [("Formateur", formateur)],
-        bouton=T.Bouton("Rejoindre la séance", lien), lien_secours=lien,
-        notes=["Le bouton s’active quand le formateur démarre la séance."] + perso, raison=raison)
+        bouton=T.Bouton("Rejoindre la session", lien), lien_secours=lien,
+        notes=["Le bouton s’active quand le formateur démarre la session."] + perso, raison=raison)
+
+
+def preparer_seance(room: Room, a, kind: str) -> T.Email | None:
+    try:
+        return build_seance_email(room, a, kind)
+    except Exception:
+        log.exception("Échec de préparation de l'e-mail de session « %s » pour %s", kind, a.email)
+        return None
 
 
 def seance(room: Room, a, kind: str) -> bool:
-    try:
-        m = build_seance_email(room, a, kind)
-    except Exception:
-        log.exception("Échec de préparation de l'e-mail de séance « %s » pour %s", kind, a.email)
-        return False
-    return send_email(a.email, m)
+    m = preparer_seance(room, a, kind)
+    return send_email(a.email, m) if m else False
 
 
-def inscription_classe(classe, a) -> bool:
+def _liste_sessions(rooms: list[Room]) -> list[tuple[str, str]]:
+    return [(_seance_libelle(r), f"{jour_fr(r.debut)} · {heures_fr(r)}" if r.debut else "date à venir") for r in rooms]
+
+
+def build_affectation_email(classe, a) -> T.Email | None:
+    """Vos sessions de la classe (après un changement d'affectation), avec la liste d'attente."""
+    from .affectation import ATTENTE, sessions_actives, statut
     try:
         lien = lien_apprenant(a)
-        seances = [r for r in classe.seances if not r.annule and r.debut]
+        miennes = [r for r in sessions_actives(classe) if statut(a, r) and not r.meetings]
+        affectees = [r for r in miennes if statut(a, r) != ATTENTE]
+        attente = [r for r in miennes if statut(a, r) == ATTENTE]
+        lignes = [("Classe", classe.nom)] + _liste_sessions(affectees)
+        notes = []
+        if attente:
+            notes.append("Liste d’attente : " + " ; ".join(f"{x} ({y})" for x, y in _liste_sessions(attente))
+                         + ". Vous serez prévenu(e) si une place se libère.")
+        if not affectees:
+            notes.insert(0, "Aucune session à venir ne vous est affectée pour le moment.")
+        if not a.user_id:
+            notes.append("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas.")
+        return T.Email(
+            sujet=f"Vos sessions : {classe.nom}", sur_titre="Classe virtuelle", titre="Vos sessions",
+            salutation=T.salutation(a.nom),
+            intro=f"Voici les sessions de la classe « {classe.nom} » auxquelles vous êtes affecté(e).",
+            lignes=lignes, bouton=T.Bouton("Ouvrir ma classe", lien), lien_secours=lien, notes=notes,
+            raison=f"Vous recevez cet e-mail parce que vous êtes inscrit(e) à la classe « {classe.nom} ».")
+    except Exception:
+        log.exception("Échec de préparation de l'e-mail d'affectation pour %s", a.email)
+        return None
+
+
+def preparer_inscription(classe, a) -> T.Email | None:
+    from .affectation import sessions_de
+    try:
+        lien = lien_apprenant(a)
+        seances = [r for r in sessions_de(a) if r.debut]
         lignes = [("Classe", classe.nom), ("Formateur", classe.owner.nom)]
         if seances:
-            lignes.append(("Première séance", f"{jour_fr(seances[0].debut)} · {heures_fr(seances[0])}"))
-            lignes.append(("Séances", str(len(seances))))
-        notes = ["Les séances sont enregistrées : chaque rediffusion se télécharge pendant "
+            lignes.append(("Première session", f"{jour_fr(seances[0].debut)} · {heures_fr(seances[0])}"))
+            lignes.append(("Sessions", str(len(seances))))
+        notes = ["Les sessions sont enregistrées : chaque rediffusion se télécharge pendant "
                  f"{get_settings().recordings.conservation_jours} jours depuis ce lien."] if classe.enregistrement_auto else []
         if not a.user_id:
             notes.append("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas.")
@@ -298,18 +341,23 @@ def inscription_classe(classe, a) -> bool:
             + (f" {classe.description}" if classe.description else ""),
             lignes=lignes, bouton=T.Bouton("Ouvrir ma classe", lien), lien_secours=lien, notes=notes,
             raison="Vous recevez cet e-mail parce qu’un formateur vous a inscrit(e) à une classe.")
+        return m
     except Exception:
         log.exception("Échec de préparation de l'e-mail d'inscription pour %s", a.email)
-        return False
-    return send_email(a.email, m)
+        return None
+
+
+def inscription_classe(classe, a) -> bool:
+    m = preparer_inscription(classe, a)
+    return send_email(a.email, m) if m else False
 
 
 # --- Comptes -----------------------------------------------------------------------
 
 ROLES = {
     "membre": "Membre : rejoint les réunions auxquelles il est invité",
-    "organisateur": "Organisateur : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses séances, invite",
-    "formateur": "Formateur : crée ses classes virtuelles, anime les séances, suit l’assiduité",
+    "organisateur": "Organisateur : crée ses salles de réunions et ses classes virtuelles, démarre ses réunions et ses sessions, invite",
+    "formateur": "Formateur : crée ses classes virtuelles, anime les sessions, suit l’assiduité",
     "admin": "Administrateur : gère les salles de réunions, les comptes et les paramètres",
 }
 

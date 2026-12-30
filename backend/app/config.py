@@ -37,6 +37,14 @@ class Defaults:
     flou_externes_defaut: bool = False
 
 
+@dataclass
+class FileEnvoiConfig:
+    """File d'envoi des e-mails des classes et des salles de réunions (voir mailqueue.py)."""
+    debit_par_minute: int = 20        # e-mails par minute vers le serveur SMTP (0 : sans limite)
+    essais: int = 3                   # essais par e-mail avant « échec »
+    delais_minutes: list[int] = field(default_factory=lambda: [2, 10, 30])  # attente avant chaque nouvel essai
+
+
 MAX_RETENTION_DAYS = 7
 
 
@@ -56,6 +64,7 @@ class Settings:
     smtp: SmtpConfig = field(default_factory=SmtpConfig)
     defaults: Defaults = field(default_factory=Defaults)
     recordings: RecordingsConfig = field(default_factory=RecordingsConfig)
+    file_envoi: FileEnvoiConfig = field(default_factory=FileEnvoiConfig)
     config_path: str = ""
     # Secrets et réglages d'exécution (variables d'environnement)
     secret_key: str = ""
@@ -66,6 +75,7 @@ class Settings:
     livekit_tcp_port: str = "7881"
     data_dir: str = "data"
     database_url: str = ""
+    redis_url: str = ""  # vide : file d'envoi en mémoire, dans le processus de l'API
 
     @property
     def secure_cookies(self) -> bool:
@@ -100,6 +110,7 @@ def load_settings() -> Settings:
         smtp=_build(SmtpConfig, raw.get("smtp")),
         defaults=_build(Defaults, raw.get("defaults")),
         recordings=_build(RecordingsConfig, raw.get("enregistrements")),
+        file_envoi=_build(FileEnvoiConfig, raw.get("file_envoi")),
         config_path=path,
     )
     # un enregistrement ne peut pas rester plus de 7 jours sur le serveur
@@ -115,6 +126,7 @@ def load_settings() -> Settings:
     s.livekit_tcp_port = env.get("LIVEKIT_TCP_PORT", s.livekit_tcp_port)
     s.data_dir = env.get("MEET_DATA_DIR", s.data_dir)
     s.recordings.dossier = env.get("MEET_RECORDINGS_DIR", s.recordings.dossier)
+    s.redis_url = env.get("MEET_REDIS_URL", "")
     s.database_url = env.get("MEET_DATABASE_URL", f"sqlite:///{Path(s.data_dir) / 'meet.db'}")
     if not s.secret_key:
         raise RuntimeError("MEET_SECRET_KEY manquant : lancez scripts/generer-secrets (voir README).")

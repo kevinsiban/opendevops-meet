@@ -44,7 +44,7 @@ def test_visibilite_des_classes(app_ctx):
     assert app_ctx["client"]("autre").get(f"/api/classes/{c['id']}").status_code == 404
     assert app_ctx["client"]("formateur2").get(f"/api/classes/{c['id']}").status_code == 404
     assert app_ctx["client"]("admin").get(f"/api/classes/{c['id']}").json()["role"] == "formateur"
-    # les séances ne sont pas dans « Mes salons »
+    # les sessions ne sont pas dans « Mes salons »
     assert f.get("/api/rooms").json() == [] and membre.get("/api/rooms").json() == []
     assert app_ctx["client"]("admin").get("/api/admin/rooms").json() == []
 
@@ -113,7 +113,7 @@ def test_rejoindre_et_demarrage_par_e_mail(app_ctx):
     corps = [m.get_body(("plain",)).get_content() for m in mails(app_ctx["tmp"]) if m["To"] == "stagiaire@client.example"]
     assert "/c/" in corps[0] and "personnel" in corps[0]
     f.post(f"/api/rooms/{c['seances'][0]['id']}/start")
-    assert sum(1 for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("La séance a commencé")) == 2
+    assert sum(1 for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("La session a commencé")) == 2
     assert app_ctx["client"]("membre").post(f"/api/rooms/{c['seances'][0]['id']}/start").status_code == 403
 
 
@@ -193,7 +193,7 @@ def test_rediffusion_telechargeable_par_les_apprenants_7_jours(app_ctx):
     c = new_classe(f)
     seance = c["seances"][0]["id"]
     f.post(f"/api/rooms/{seance}/start")  # enregistrement automatique (réglage de la classe)
-    assert app_ctx["fake"].recording, "la séance doit être enregistrée automatiquement"
+    assert app_ctx["fake"].recording, "la session doit être enregistrée automatiquement"
     f.post(f"/api/rooms/{seance}/end")
     (app_ctx["tmp"] / "recordings" / "seance.mp4").write_bytes(b"video-test!")
     _egress_ended(anon, "EG_1", "seance.mp4")
@@ -218,7 +218,7 @@ def test_archiver_une_classe_annule_les_seances(app_ctx):
     c = new_classe(f)
     assert f.delete(f"/api/classes/{c['id']}").status_code == 200
     assert f.get("/api/classes").json()["classes"] == []
-    assert any(m["Subject"].startswith("Séance annulée") for m in mails(app_ctx["tmp"]))
+    assert any(m["Subject"].startswith("Session annulée") for m in mails(app_ctx["tmp"]))
 
 
 def test_limite_de_participants_d_une_classe(app_ctx):
@@ -304,7 +304,7 @@ def test_organisateur_voit_ses_classes_et_ses_salles(app_ctx):
     assert c["role"] == "formateur"
     vue = o.get("/api/classes").json()
     assert vue["peut_creer"] is True and [x["id"] for x in vue["classes"]] == [c["id"]]
-    assert [r["nom"] for r in o.get("/api/rooms").json()] == ["Point hebdo"]       # séances de classe à part
+    assert [r["nom"] for r in o.get("/api/rooms").json()] == ["Point hebdo"]       # sessions de classe à part
     tok = o.post(f"/api/rooms/{c['seances'][0]['id']}/start").json()["token"]
     assert grants(tok)["roomAdmin"] is True
     o2 = app_ctx["client"]("orga2")
@@ -317,7 +317,7 @@ def test_organisateur_voit_ses_classes_et_ses_salles(app_ctx):
 
 def test_suppression_definitive_d_une_classe(app_ctx):
     """Créateur ou administrateur : la classe et tout ce qui s'y rattache sont effacés, fichiers compris ; les
-    apprenants des séances à venir sont prévenus ; les co-formateurs ne peuvent qu'archiver."""
+    apprenants des sessions à venir sont prévenus ; les co-formateurs ne peuvent qu'archiver."""
     from app.db import (Classe, ClasseApprenant, ClasseSupport, Meeting, Recording, Room, SessionLocal)
     f, anon = app_ctx["client"]("formateur"), app_ctx["client"]()
     c = new_classe(f, formateurs=[app_ctx["ids"]["formateur2"]])
@@ -326,7 +326,7 @@ def test_suppression_definitive_d_une_classe(app_ctx):
     assert f.post(f"/api/classes/{c['id']}/supports", files={"fichier": ("cours.pdf", b"%PDF-1.4", "application/pdf")},
                   data={"seance_id": str(seance)}).status_code == 201
     f.post(f"/api/rooms/{seance}/start")
-    # séance en cours : refus
+    # session en cours : refus
     assert f.delete(f"/api/classes/{c['id']}/definitivement").status_code == 409
     f.post(f"/api/rooms/{seance}/end")
     video = app_ctx["tmp"] / "recordings" / "seance-a-effacer.mp4"
@@ -341,11 +341,11 @@ def test_suppression_definitive_d_une_classe(app_ctx):
     assert f2.delete(f"/api/classes/{c['id']}/definitivement").status_code == 403
     assert app_ctx["client"]("membre").delete(f"/api/classes/{c['id']}/definitivement").status_code == 404
     token = externe(c)["lien"].rsplit("/c/", 1)[1]
-    annulations = lambda: [m["To"] for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("Séance annulée")]  # noqa: E731
+    annulations = lambda: [m["To"] for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("Session annulée")]  # noqa: E731
     avant = annulations()
 
     assert f.delete(f"/api/classes/{c['id']}/definitivement").json() == {"ok": True}
-    # séance 2 à venir : annulation annoncée aux 2 apprenants
+    # session 2 à venir : annulation annoncée aux 2 apprenants
     assert avant == [] and sorted(annulations()) == ["membre@opendevops-groupe.net", "stagiaire@client.example"]
     assert f.get(f"/api/classes/{c['id']}").status_code == 404
     assert anon.get(f"/api/acces-classe/{token}").status_code == 404

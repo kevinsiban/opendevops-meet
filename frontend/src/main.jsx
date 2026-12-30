@@ -12,10 +12,13 @@ import { ConfirmProvider } from './components/Dialog.jsx';
 import { AdminLayout, UserLayout } from './components/Layout.jsx';
 import { GuestJoin, MemberJoin } from './pages/Join.jsx';
 import { Activate, Login } from './pages/Login.jsx';
+import PageEnvoi from './components/Envois.jsx';
+import Affectation from './pages/Affectation.jsx';
 import Classe, { FeuilleEmargement } from './pages/Classe.jsx';
 import ClasseAcces from './pages/ClasseAcces.jsx';
 import ClasseForm from './pages/ClasseForm.jsx';
 import Classes from './pages/Classes.jsx';
+import ImportApprenants from './pages/ImportApprenants.jsx';
 import RoomForm from './pages/RoomForm.jsx';
 import Rooms from './pages/Rooms.jsx';
 import '@fontsource/inter/400.css';
@@ -45,6 +48,9 @@ createRoot(document.getElementById('root')).render(
             <Route path="/classes/nouvelle" element={<RequireAuth role="formateur"><ClasseForm /></RequireAuth>} />
             <Route path="/classes/:id" element={<Classe />} />
             <Route path="/classes/:id/modifier" element={<RequireAuth role="formateur"><ClasseForm /></RequireAuth>} />
+            <Route path="/classes/:id/affectation" element={<Affectation />} />
+            <Route path="/classes/:id/import" element={<ImportApprenants />} />
+            <Route path="/envois/:id" element={<PageEnvoi />} />
           </Route>
           <Route path="/admin" element={<RequireAuth role="admin"><AdminLayout /></RequireAuth>}>
             <Route index element={<Dashboard />} />

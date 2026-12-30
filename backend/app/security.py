@@ -102,7 +102,7 @@ def learner_of(user: User, classe: Classe) -> ClasseApprenant | None:
 
 def can_manage(user: User, room: Room) -> bool:
     """Démarrer, modifier, modérer : l'organisateur de la salle de réunion ou un administrateur.
-    Séance d'une classe : ses formateurs ou un administrateur."""
+    Session d'une classe : ses formateurs ou un administrateur."""
     if room.classe_id is not None and room.classe is not None:
         return is_trainer(user, room.classe)
     return user.role == "admin" or (user.role == "organisateur" and room.owner_id == user.id)
@@ -110,7 +110,9 @@ def can_manage(user: User, room: Room) -> bool:
 
 def is_invited(user: User, room: Room) -> bool:
     if room.classe_id is not None and room.classe is not None:
-        return learner_of(user, room.classe) is not None
+        from .affectation import suit
+        a = learner_of(user, room.classe)
+        return a is not None and suit(a, room)
     return any(i.user_id == user.id or i.email.lower() == user.email.lower() for i in room.invites)
 
 

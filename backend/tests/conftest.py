@@ -73,7 +73,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(livekit_client, "_client", fake)
     from app.routes import guest
     guest._tries.clear()
+    from app import mailqueue
+    mailqueue.reinitialiser()
+    monkeypatch.setattr(mailqueue, "INLINE", True)  # la file envoie chaque e-mail dès sa publication
     yield tmp_path, fake
+    mailqueue.reinitialiser()
     config.get_settings.cache_clear()
 
 

@@ -6,7 +6,7 @@ import { useConfirm } from '../components/Dialog.jsx';
 const ROLES = [
   ['membre', 'Membre', 'Rejoint les réunions auxquelles il est invité ; ne crée pas de salle de réunion'],
   ['organisateur', 'Organisateur', 'Crée ses salles de réunions, démarre ses réunions et invite ; ne voit que ses propres salles de réunions'],
-  ['formateur', 'Formateur', 'Crée ses classes virtuelles, anime les séances et suit l’assiduité de ses apprenants'],
+  ['formateur', 'Formateur', 'Crée ses classes virtuelles, anime les sessions et suit l’assiduité de ses apprenants'],
   ['admin', 'Administrateur', 'Voit et gère toutes les salles de réunions, les comptes et les paramètres'],
 ];
 const STATUT = { actif: ['Actif', '#2F6A17'], invitation: ['Invitation envoyée', '#8A3707'], desactive: ['Désactivé', '#616161'] };

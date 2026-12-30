@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, fmt } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { BandeauEnvois } from '../components/Envois.jsx';
 import { StatusBadge } from '../components/Layout.jsx';
 
 const FILTRES = [
@@ -59,6 +60,7 @@ export default function Rooms() {
         </div>
       </div>
 
+      {canCreate && <BandeauEnvois />}
       <div className="chips" role="group" aria-label="Filtrer">
         {FILTRES.map(([k, label]) => (
           <button key={k} className={`chip ${filtre === k ? 'on' : ''}`} aria-pressed={filtre === k} onClick={() => setFiltre(k)}>

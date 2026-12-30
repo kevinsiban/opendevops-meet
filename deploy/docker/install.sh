@@ -7,7 +7,8 @@
 #   cp deploy/install.conf.example deploy/install.conf   # puis adaptez-le
 #   sudo bash deploy/docker/install.sh
 #
-# Relancer le script met à jour et redémarre ; le .env existant (et ses clés) est conservé.
+# Relancer le script met à jour et redémarre ; le .env existant (et ses clés) est conservé,
+# complété au besoin des nouveaux réglages de production (file d'envoi Redis, worker).
 set -euo pipefail
 
 ICI=$(cd "$(dirname "$0")" && pwd)
@@ -61,9 +62,9 @@ fi
 etape "Fichier .env (production)"
 cd "$RACINE"
 if [ ! -f .env ]; then
-  sh scripts/generer-secrets.sh >/dev/null
+  # clés, meet.yaml, file d'envoi Redis et service worker (COMPOSE_PROFILES=file-redis)
+  sh scripts/generer-secrets.sh --production >/dev/null
   set_env() { sed -i "s#^$1=.*#$1=$2#" .env; }
-  set_env MEET_CONFIG_FILE meet.yaml
   set_env MEET_PORT "$PORT"
   set_env MEET_SITE "$SITE"
   set_env MEET_PUBLIC_URL "$URL"
@@ -74,7 +75,8 @@ if [ ! -f .env ]; then
   chmod 0600 .env
   echo "Créé : .env (clés générées ; renseignez SMTP_PASSWORD)."
 else
-  echo "Conservé : .env existant"
+  echo "Conservé : .env existant (clés inchangées)"
+  sh scripts/generer-secrets.sh --production   # ajoute les réglages de production absents ou vides
   if grep -q '^LIVEKIT_NODE_IP=127.0.0.1$' .env; then
     sed -i "s#^LIVEKIT_NODE_IP=.*#LIVEKIT_NODE_IP=$IP_PUBLIQUE#" .env
     echo "Corrigé : LIVEKIT_NODE_IP valait 127.0.0.1, remplacé par $IP_PUBLIQUE."

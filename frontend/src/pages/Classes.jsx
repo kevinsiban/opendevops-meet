@@ -27,14 +27,14 @@ export default function Classes() {
           <article key={c.id} className={`room-card classe-card ${c.prochaine?.en_cours ? 'live' : ''}`}>
             <div className="top">
               <span className={`badge ${c.role === 'formateur' ? '' : 'prog'}`}>{c.role === 'formateur' ? 'Vous animez' : 'Apprenant'}</span>
-              {c.prochaine?.en_cours && <span className="badge live">Séance en cours</span>}
+              {c.prochaine?.en_cours && <span className="badge live">Session en cours</span>}
             </div>
             <h3 style={{ margin: '8px 0 4px' }}>{c.nom}</h3>
             <p className="muted small" style={{ margin: 0 }}>
-              {c.nb_terminees} / {c.nb_seances} séances · formateur : {c.formateur}{c.role === 'formateur' ? ` · ${c.nb_apprenants} apprenant${c.nb_apprenants > 1 ? 's' : ''}` : ''}
+              {c.nb_terminees} / {c.nb_seances} sessions · formateur : {c.formateur}{c.role === 'formateur' ? ` · ${c.nb_apprenants} apprenant${c.nb_apprenants > 1 ? 's' : ''}` : ''}
             </p>
             <p className="small" style={{ margin: '10px 0 0' }}>
-              {c.prochaine ? <>Prochaine séance : <b>{fmt.jourHeure(c.prochaine.debut, c.prochaine.duree_min)}</b></> : 'Aucune séance à venir'}
+              {c.prochaine ? <>Prochaine session : <b>{fmt.jourHeure(c.prochaine.debut, c.prochaine.duree_min)}</b></> : 'Aucune session à venir'}
             </p>
             <div style={{ marginTop: 14 }}><Link className="btn" to={`/classes/${c.id}`}>Ouvrir la classe</Link></div>
           </article>

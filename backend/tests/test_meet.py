@@ -426,10 +426,17 @@ def test_renvoyer_les_invitations_apres_un_echec(app_ctx, monkeypatch):
     monkeypatch.setattr(mailer, "_send", lambda *a, **k: (_ for _ in ()).throw(OSError("553 expéditeur refusé")))
     room = new_room(orga, type="immediat", debut=None)
     assert not any(i["notifie"] for i in orga.get(f"/api/rooms/{room['id']}").json()["invites"])
-    assert orga.post(f"/api/rooms/{room['id']}/notify").status_code == 502
+    r = orga.post(f"/api/rooms/{room['id']}/notify")
+    assert r.status_code == 200
+    lot = orga.get(f"/api/envois/{r.json()['lot']}").json()
+    # premier essai en échec : nouvel essai prévu (pas encore « échec »), erreur gardée
+    assert lot["envoyes"] == 0 and lot["en_file"] == 2 and lot["reessais"] == 2 and lot["etat"] == "en_cours"
+    assert all("553" in m["erreur"] and m["prochain_essai"] for m in lot["messages"])
     monkeypatch.setattr(mailer, "_send", vrai_envoi)
     r = orga.post(f"/api/rooms/{room['id']}/notify")
-    assert r.json() == {"envoyees": 2, "total": 2}
+    assert r.json()["total"] == 2
+    lot = orga.get(f"/api/envois/{r.json()['lot']}").json()
+    assert lot["envoyes"] == 2 and lot["etat"] == "termine" and lot["pourcentage"] == 100
     assert all(i["notifie"] for i in orga.get(f"/api/rooms/{room['id']}").json()["invites"])
     assert app_ctx["client"]("orga2").post(f"/api/rooms/{room['id']}/notify").status_code == 404
 
@@ -580,7 +587,7 @@ def test_autoriser_le_partage_d_ecran_a_un_participant(app_ctx):
 
 def test_suppression_definitive_d_une_salle_de_reunion(app_ctx):
     """Organisateur ou administrateur : la salle et tout ce qui s'y rattache sont effacés, fichiers compris ;
-    refus pendant une réunion en cours ; une séance de classe se supprime depuis sa classe."""
+    refus pendant une réunion en cours ; une session de classe se supprime depuis sa classe."""
     from app.db import Meeting, Recording, Room, RoomInvite, SessionLocal
     orga, admin, anon = app_ctx["client"]("orga"), app_ctx["client"]("admin"), app_ctx["client"]()
     room = new_room(orga, type="permanent", debut=None)

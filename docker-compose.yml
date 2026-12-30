@@ -33,11 +33,14 @@ services:
       - "${LIVEKIT_TCP_PORT:-7881}:${LIVEKIT_TCP_PORT:-7881}/tcp"
       - "${LIVEKIT_UDP_PORT:-7882}:${LIVEKIT_UDP_PORT:-7882}/udp"
 
-  # File de messages entre LiveKit et le service d'enregistrement
+  # File de messages entre LiveKit et le service d'enregistrement (base 0) et, si MEET_REDIS_URL est défini,
+  # file d'envoi des e-mails (base 1). Journal AOF : les e-mails en attente survivent à un redémarrage.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis_data:/data
 
   # Donne les droits d'écriture du dossier des enregistrements au service egress
   recordings-init:
@@ -89,10 +92,30 @@ services:
       LIVEKIT_UDP_PORT: ${LIVEKIT_UDP_PORT:-7882}
       LIVEKIT_TCP_PORT: ${LIVEKIT_TCP_PORT:-7881}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # vide : l'API envoie elle-même les e-mails (file en mémoire) ; redis://redis:6379/1 : file Redis + worker
+      MEET_REDIS_URL: ${MEET_REDIS_URL:-}
     volumes:
       - ./config:/app/config:ro
       - ./data:/data
       - recordings:/recordings
+
+  # Envoi des e-mails depuis la file Redis. Lancé avec : docker compose --profile file-redis up -d
+  # (et MEET_REDIS_URL=redis://redis:6379/1 dans .env).
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    profiles: ["file-redis"]
+    command: ["python", "-m", "app.worker"]
+    depends_on: [redis, api]
+    environment:
+      MEET_CONFIG: /app/config/${MEET_CONFIG_FILE:-meet.yaml}
+      MEET_SECRET_KEY: ${MEET_SECRET_KEY:?lancez scripts/generer-secrets}
+      MEET_PUBLIC_URL: ${MEET_PUBLIC_URL:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MEET_REDIS_URL: ${MEET_REDIS_URL:-redis://redis:6379/1}
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/data
 
   web:
     build: ./frontend
@@ -112,5 +135,6 @@ services:
 
 volumes:
   recordings:
+  redis_data:
   caddy_data:
   caddy_config:

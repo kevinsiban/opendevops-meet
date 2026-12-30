@@ -12,7 +12,7 @@ export default function ClasseAcces() {
   const { token } = useParams();
   const [c, setC] = useState(null);
   const [err, setErr] = useState('');
-  const [seance, setSeance] = useState(null);   // séance choisie : écran avant d'entrer
+  const [seance, setSeance] = useState(null);   // session choisie : écran avant d'entrer
   const [conn, setConn] = useState(null);
   const [choices, setChoices] = useState(null);
   const [fin, setFin] = useState(null);
@@ -42,7 +42,7 @@ export default function ClasseAcces() {
     );
   }
   if (!c) return <div className="waiting"><div className="spinner" /></div>;
-  const titre = seance ? `${c.nom} · séance ${seance.numero}` : c.nom;
+  const titre = seance ? `${c.nom} · session ${seance.numero}` : c.nom;
   if (fin) {
     return <Fin info={fin} titre={titre} organisateur={c.formateur} invite
       rejoindre={fin.raison !== 'terminee' ? () => { setFin(null); entrer(); } : null}
@@ -67,7 +67,7 @@ export default function ClasseAcces() {
             </div>
             <div className="field">Vous entrez sous le nom<span className="readonly">{c.moi.nom}</span></div>
             <p className="help">Mode cours : votre micro et votre caméra restent coupés. Levez la main pour demander la parole.</p>
-            <button className="btn primary block grand">Rejoindre la séance</button>
+            <button className="btn primary block grand">Rejoindre la session</button>
           </form>
         </main>
       </div>
