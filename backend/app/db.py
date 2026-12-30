@@ -269,7 +269,10 @@ class EnvoiLot(Base):
     room_id: Mapped[int | None] = mapped_column(ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
     cree_par: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     priorite: Mapped[str] = mapped_column(String(10), default="normal")  # urgent | normal
-    etat: Mapped[str] = mapped_column(String(12), default="en_cours")    # en_cours | pause | annule | termine
+    etat: Mapped[str] = mapped_column(String(12), default="en_cours")    # planifie | en_cours | pause | annule | termine
+    # envoi programmé : part à cette heure (UTC) ; le contenu est recalculé au départ (modele)
+    planifie_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    modele: Mapped[str] = mapped_column(String(20), default="")  # inscription | sessions (e-mails d'une classe)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     fin_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

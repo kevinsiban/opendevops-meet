@@ -797,3 +797,19 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   .card-head.pile-tete .acts { flex-wrap: wrap; flex: 1 1 100%; }
   .card-head:has(.onglets-filtre) { flex-wrap: wrap; }
 }
+
+/* --- E-mails aux apprenants choisis (immédiats ou programmés) ------------------------------------ */
+.bandeau-envoi.planifie { grid-template-columns: minmax(0, 1fr) auto; border-left-color: var(--orange-fonce); }
+.selection-barre { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--orange-pale); border-radius: 6px; padding: 8px 12px; }
+.envoi-choisis { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; border: 1px solid var(--orange-vif); border-radius: 8px; padding: 14px 16px; background: #fff; }
+.envoi-choisis > b, .envoi-choisis > .muted { flex-basis: 100%; }
+.envoi-quand { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border: 0; margin: 0; padding: 0; }
+.envoi-quand legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 6px; float: left; width: 100%; }
+.envoi-quand input[type=datetime-local] { height: 32px; border: 1px solid var(--bord-champ); border-radius: 4px; padding: 0 8px; font: inherit; }
+.col-case { width: 32px; }
+.col-case input { width: 18px; height: 18px; accent-color: var(--orange); }
+.ligne-choisie td { background: var(--orange-pale); }
+@media (max-width: 600px) {
+  .bandeau-envoi.planifie { grid-template-columns: 1fr; }
+  .envoi-choisis .field, .envoi-choisis select { width: 100%; }
+}

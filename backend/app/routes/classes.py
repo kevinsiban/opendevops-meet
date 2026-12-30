@@ -115,6 +115,12 @@ class AffectationsIn(BaseModel):
     changements: list[AffectationIn] = Field(default_factory=list, max_length=5000)
 
 
+class EnvoiApprenantsIn(BaseModel):
+    apprenant_ids: list[int] = Field(min_length=1, max_length=5000)
+    modele: str = "inscription"   # inscription (lien et calendrier) | sessions (liste détaillée)
+    quand: str | None = None      # None : tout de suite ; sinon date et heure avec fuseau (ISO 8601)
+
+
 class LigneImport(BaseModel):
     n: int = 0
     nom: str = Field("", max_length=160)
@@ -329,6 +335,7 @@ def classe_formateur(db: Session, c: Classe, user: User) -> dict:
                         "organisation": a.organisation, "groupe_id": a.groupe_id,
                         "nb_sessions": len(AF.sessions_de(a)),
                         "lien": None if a.user_id else s.link("/c/" + a.token), "notifie": a.notifie_at is not None,
+                        "notifie_le": iso(a.notifie_at), "a_prevenir": a.a_prevenir,
                         **par.get(a.id, {})} for a in c.apprenants],
         "supports": [_support_out(x, f"/api/classes/{c.id}/supports/{x.id}") for x in _supports(db, c)],
         "indicateurs": {"apprenants": len(c.apprenants), "comptes": sum(1 for a in c.apprenants if a.user_id),
@@ -711,6 +718,34 @@ def update_apprenant(classe_id: int, apprenant_id: int, data: ApprenantPatch, us
             AF.recalculer(db, c, [a])
     db.commit()
     return AF.grille(db, c)
+
+
+@router.post("/classes/{classe_id}/apprenants/envoyer")
+def envoyer_apprenants(classe_id: int, data: EnvoiApprenantsIn, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    """E-mail aux apprenants choisis, tout de suite ou à une date précise (envoi programmé, annulable).
+    Un envoi programmé est recalculé au départ : il donne les sessions et liens à jour."""
+    from datetime import timedelta
+
+    from ..notify import MODELES, lot_apprenants
+    c = trainer_classe(db, classe_id, user)
+    if data.modele not in MODELES:
+        raise HTTPException(400, "Modèle d'e-mail attendu : inscription ou sessions.")
+    choisis = [a for a in c.apprenants if a.id in set(data.apprenant_ids)]
+    if len(choisis) != len(set(data.apprenant_ids)):
+        raise HTTPException(404, "Apprenant introuvable dans cette classe.")
+    quand = parse_dt(data.quand) if data.quand else None
+    if quand is not None:
+        now = utcnow()
+        if quand < now + timedelta(minutes=1):
+            raise HTTPException(400, "Choisissez une date et une heure à venir (ou « Maintenant »).")
+        if quand > now + timedelta(days=180):
+            raise HTTPException(400, "Un envoi se programme au plus 180 jours à l'avance.")
+    lot = lot_apprenants(db, c, choisis, data.modele, par=user.id, planifie_at=quand)
+    log_event(db, "classe", f"{user.nom} a {'programmé' if quand else 'envoyé'} {len(lot.messages)} e-mail(s) "
+                            f"« {MODELES[data.modele]} » pour « {c.nom} »")
+    db.commit()
+    return {"lot": lot.id, "total": len(lot.messages), "planifie_le": iso(lot.planifie_at)}
 
 
 # Groupes et affectation aux sessions --------------------------------------------------

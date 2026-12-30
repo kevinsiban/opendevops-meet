@@ -6,6 +6,7 @@ import { api, fmt } from '../api.js';
 // (fiche d'une classe, salle de réunion, liste des salles), et suivi détaillé (page /envois/:id).
 
 const ETAT = {
+  planifie: ['Programmé', 'prog'],
   en_cours: ['Envoi en cours', 'live'],
   pause: ['En pause', 'prog'],
   annule: ['Annulé', ''],
@@ -54,17 +55,47 @@ function useSondage(charger, actif, deps) {
 
 const actifs = (lots) => (lots || []).some((l) => l.etat === 'en_cours');
 
-// Bandeau des envois en cours (et du dernier terminé dans la minute) : classeId, roomId, ou mes envois
-export function BandeauEnvois({ classeId, roomId }) {
+// Bandeau des envois programmés, en cours (et du dernier terminé dans la minute) : classeId, roomId, ou mes envois.
+// rafraichir : changer sa valeur recharge le bandeau tout de suite (après un envoi).
+// onFin : appelé quand un envoi suivi se termine (pour recharger la page : « prévenu le … »).
+export function BandeauEnvois({ classeId, roomId, rafraichir = 0, onFin }) {
   const q = classeId ? `classe_id=${classeId}` : roomId ? `room_id=${roomId}` : '';
-  const [lots] = useSondage(() => api.get(`/api/envois?${q}`), actifs, [q]);
-  const recents = (lots || []).filter((l) => l.etat === 'en_cours' || l.etat === 'pause'
+  const [tour, setTour] = useState(0);  // relance le suivi rapproché après une action
+  const [lots] = useSondage(() => api.get(`/api/envois?${q}`), actifs, [q, rafraichir, tour]);
+  const [err, setErr] = useState('');
+  const suivis = useRef(new Set());
+  useEffect(() => {
+    if (!lots) return;
+    const encore = new Set(lots.filter((l) => ['planifie', 'en_cours', 'pause'].includes(l.etat)).map((l) => l.id));
+    const finis = [...suivis.current].some((id) => !encore.has(id));
+    suivis.current = encore;
+    if (finis) onFin?.();
+  }, [lots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const action = async (l, quoi) => {
+    setErr('');
+    try { await api.post(`/api/envois/${l.id}/${quoi}`); setTour((n) => n + 1); } catch (e) { setErr(e.message); }
+  };
+  const recents = (lots || []).filter((l) => l.etat === 'planifie' || l.etat === 'en_cours' || l.etat === 'pause'
     || (l.fini_le && Date.now() - new Date(l.fini_le).getTime() < 60000) || (l.etat === 'termine' && l.echecs > 0
       && Date.now() - new Date(l.fini_le).getTime() < 3600000));
-  if (!recents.length) return null;
+  if (!recents.length) return err ? <div className="error" role="alert">{err}</div> : null;
   return (
     <div className="bandeau-envois">
-      {recents.slice(0, 3).map((l) => (
+      {err && <div className="error" role="alert">{err}</div>}
+      {recents.filter((l) => l.etat === 'planifie').map((l) => (
+        <div key={l.id} className="bandeau-envoi planifie">
+          <div className="bandeau-envoi-texte">
+            <b>{l.libelle}</b>
+            <span className="muted small">{l.total} e-mail{l.total > 1 ? 's' : ''} programmé{l.total > 1 ? 's' : ''} pour {fmt.date(l.planifie_le)}</span>
+          </div>
+          <span className="acts">
+            <button className="btn small" onClick={() => action(l, 'lancer')}>Envoyer maintenant</button>
+            <button className="btn small" onClick={() => action(l, 'annuler')}>Annuler l’envoi</button>
+            <Link className="btn small" to={`/envois/${l.id}`}>Détail</Link>
+          </span>
+        </div>
+      ))}
+      {recents.filter((l) => l.etat !== 'planifie').slice(0, 3).map((l) => (
         <div key={l.id} className="bandeau-envoi">
           <div className="bandeau-envoi-texte">
             <b>{l.libelle}</b>
@@ -83,6 +114,7 @@ export function BandeauEnvois({ classeId, roomId }) {
 }
 
 const STATUT_MSG = {
+  planifie: () => 'Programmé',
   file: (m) => (m.essais ? `Échec · essai ${m.essais}${m.prochain_essai ? `, nouvel essai à ${fmt.time(m.prochain_essai)}` : ''}` : 'En file'),
   cours: () => 'En cours d’envoi',
   envoye: (m) => `Envoyé à ${fmt.time(m.envoye_le)}${m.essais > 1 ? ` (essai ${m.essais})` : ''}`,
@@ -127,10 +159,12 @@ export function SuiviEnvoi({ lotId }) {
           <div>
             <span className={`badge ${badge}`}>{libelle}</span>
             <span className="muted small" style={{ marginLeft: 8 }}>
-              Démarré {fmt.short(lot.cree_le)}{lot.fini_le ? ` · terminé à ${fmt.time(lot.fini_le)}` : ''}{lot.etat === 'en_cours' && lot.reste_s ? ` · ${restant(lot.reste_s)}` : ''}
+              {lot.etat === 'planifie' ? `Programmé pour ${fmt.date(lot.planifie_le)} · ` : ''}{lot.etat === 'planifie' ? 'Créé' : 'Démarré'} {fmt.short(lot.cree_le)}{lot.fini_le ? ` · terminé à ${fmt.time(lot.fini_le)}` : ''}{lot.etat === 'en_cours' && lot.reste_s ? ` · ${restant(lot.reste_s)}` : ''}
             </span>
           </div>
           <span className="acts">
+            {lot.etat === 'planifie' && <button className="btn small primary" onClick={() => action('lancer')}>Envoyer maintenant</button>}
+            {lot.etat === 'planifie' && <button className="btn small" onClick={() => action('annuler')}>Annuler l’envoi programmé</button>}
             {lot.etat === 'en_cours' && <button className="btn small" onClick={() => action('pause')}>Mettre en pause</button>}
             {lot.etat === 'pause' && <button className="btn small primary" onClick={() => action('reprendre')}>Reprendre</button>}
             {(lot.etat === 'en_cours' || lot.etat === 'pause') && <button className="btn small" onClick={() => action('annuler')}>Annuler les envois restants</button>}
@@ -163,7 +197,7 @@ export function SuiviEnvoi({ lotId }) {
                 <tr key={m.id}>
                   <td className="pile-plein"><b>{m.nom || m.destinataire}</b><div className="muted small">{m.destinataire}</div></td>
                   <td data-label="Objet" className="small">{m.sujet}</td>
-                  <td data-label="État"><span className={`badge ${m.statut === 'file' && m.essais ? 'prog' : CLASSE_MSG[m.statut]}`}>{STATUT_MSG[m.statut](m)}</span>
+                  <td data-label="État"><span className={`badge ${m.statut === 'file' && m.essais ? 'prog' : CLASSE_MSG[m.statut]}`}>{(lot.etat === 'planifie' && m.statut === 'file' ? STATUT_MSG.planifie : STATUT_MSG[m.statut])(m)}</span>
                     {m.erreur && m.statut !== 'envoye' && <div className="muted small">{m.erreur}</div>}</td>
                 </tr>
               ))}

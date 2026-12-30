@@ -12,6 +12,9 @@ Principe
 - Débit limité vers le serveur SMTP (file_envoi.debit_par_minute, 20 par défaut) ; 3 essais espacés
   de 2, 10 puis 30 minutes ; un message déjà envoyé n'est jamais renvoyé (état en base + verrou).
 - Un lot se met en pause, reprend, s'annule (messages pas encore partis) ; ses échecs se relancent.
+- Envoi programmé : le lot attend (« planifie ») jusqu'à son heure ; la boucle périodique de l'API le
+  lance (lancer_planifies). Le contenu d'un lot de classe (modele) est recalculé au départ, pour que
+  l'e-mail donne les sessions à jour.
 """
 
 from __future__ import annotations
@@ -67,14 +70,16 @@ class LotEnCours(Exception):
 
 def envoyer_lot(db, libelle: str, courriers: list[Courrier], *, classe_id: int | None = None,
                 room_id: int | None = None, par: int | None = None, priorite: str = NORMAL,
-                exclusif: bool = False) -> EnvoiLot:
-    """Enregistre le lot dans la session db ; la mise en file a lieu après db.commit()."""
+                exclusif: bool = False, planifie_at=None, modele: str = "") -> EnvoiLot:
+    """Enregistre le lot dans la session db ; la mise en file a lieu après db.commit()
+    (ou à planifie_at, heure UTC sans fuseau, pour un envoi programmé)."""
     if exclusif:
         q = select(EnvoiLot).where(EnvoiLot.etat.in_(("en_cours", "pause")), EnvoiLot.libelle == libelle)
         q = q.where(EnvoiLot.classe_id == classe_id) if classe_id else q.where(EnvoiLot.room_id == room_id)
         if db.scalar(q.limit(1)):
             raise LotEnCours(libelle)
-    lot = EnvoiLot(libelle=libelle[:200], classe_id=classe_id, room_id=room_id, cree_par=par, priorite=priorite)
+    lot = EnvoiLot(libelle=libelle[:200], classe_id=classe_id, room_id=room_id, cree_par=par, priorite=priorite,
+                   planifie_at=planifie_at, modele=modele, etat="planifie" if planifie_at else "en_cours")
     for c in courriers:
         lot.messages.append(EnvoiMessage(
             destinataire=c.to, nom=(c.nom or "")[:160], sujet=c.email.sujet[:300], texte=T.text(c.email),
@@ -85,10 +90,41 @@ def envoyer_lot(db, libelle: str, courriers: list[Courrier], *, classe_id: int |
     db.add(lot)
     db.flush()
     ids = [m.id for m in lot.messages]
-    if ids:
+    if ids and not planifie_at:
         event.listen(db, "after_commit", lambda _s: publier(ids, priorite), once=True)
-    log.info("Lot %s « %s » : %s e-mail(s) en file (%s)", lot.id, libelle, len(ids), priorite)
+    log.info("Lot %s « %s » : %s e-mail(s) %s (%s)", lot.id, libelle, len(ids),
+             f"programmé(s) pour {planifie_at:%Y-%m-%d %H:%M} UTC" if planifie_at else "en file", priorite)
     return lot
+
+
+def lancer(db, lot: EnvoiLot) -> int:
+    """Fait partir un lot programmé (à son heure, ou tout de suite) ; renvoie le nombre d'e-mails en file."""
+    if lot.etat != "planifie":
+        return 0
+    if lot.modele:
+        from .notify import rafraichir_lot
+        rafraichir_lot(db, lot)  # sessions et liens à jour au moment du départ
+    lot.etat, lot.planifie_at = "en_cours", None
+    ids = [m.id for m in lot.messages if m.statut == "file"]
+    _cloturer(db, lot)
+    if ids:
+        event.listen(db, "after_commit", lambda _s: publier(ids, lot.priorite), once=True)
+    log.info("Lot programmé %s « %s » lancé : %s e-mail(s)", lot.id, lot.libelle, len(ids))
+    return len(ids)
+
+
+def lancer_planifies() -> int:
+    """Boucle périodique de l'API : lance les lots programmés arrivés à leur heure."""
+    db = SessionLocal()
+    try:
+        dus = db.scalars(select(EnvoiLot).where(EnvoiLot.etat == "planifie", EnvoiLot.planifie_at <= utcnow())).all()
+        n = 0
+        for lot in dus:
+            n += lancer(db, lot)
+            db.commit()
+        return n
+    finally:
+        db.close()
 
 
 def publier(ids: list[int], priorite: str = NORMAL, delai_s: float = 0) -> None:
@@ -106,6 +142,8 @@ def traiter(msg_id: int, verrou=lambda _id: True, debit=lambda: None) -> float |
         if not m or m.statut in ("envoye", "echec", "annule"):
             return None  # déjà traité (copie en double dans la file) : rien à faire
         lot = m.lot
+        if lot.etat == "planifie":
+            return None  # copie en avance : le lot sera mis en file à son heure
         if lot.etat == "annule":
             m.statut = "annule"
             _cloturer(db, lot)
@@ -418,11 +456,14 @@ def lot_out(lot: EnvoiLot, *, details: bool = True) -> dict:
     reste = compte["file"] + compte["cours"]
     out = {"id": lot.id, "libelle": lot.libelle, "etat": lot.etat, "priorite": lot.priorite,
            "classe_id": lot.classe_id, "room_id": lot.room_id, "cree_le": iso(lot.created_at), "fini_le": iso(lot.fin_at),
+           "planifie_le": iso(lot.planifie_at), "modele": lot.modele,
            "total": total, "envoyes": compte["envoye"], "echecs": compte["echec"], "annules": compte["annule"],
            "en_file": compte["file"], "en_cours": compte["cours"],
            "reessais": sum(1 for m in ms if m.statut == "file" and m.essais > 0),
            "pourcentage": round(100 * faits / total) if total else 100,
            "reste_s": round(60 * reste / debit) if debit > 0 and reste and lot.etat == "en_cours" else 0}
+    if lot.etat == "planifie":
+        out["pourcentage"] = 0
     if details:
         out["messages"] = [{"id": m.id, "destinataire": m.destinataire, "nom": m.nom, "sujet": m.sujet,
                             "statut": m.statut, "essais": m.essais, "envoye_le": iso(m.envoye_at),
@@ -444,7 +485,7 @@ def reprendre_lot(db, lot: EnvoiLot) -> None:
 
 def annuler(db, lot: EnvoiLot) -> int:
     """Annule les messages pas encore partis ; renvoie leur nombre."""
-    if lot.etat not in ("en_cours", "pause"):
+    if lot.etat not in ("en_cours", "pause", "planifie"):
         return 0
     n = 0
     for m in lot.messages:

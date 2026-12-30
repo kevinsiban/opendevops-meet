@@ -197,11 +197,68 @@ function Seances({ c, setC, flash }) {
   );
 }
 
-function Apprenants({ c, setC, flash }) {
+const FILTRES_APPRENANTS = [['tous', 'Tous'], ['non', 'Non prévenus'], ['changes', 'Sessions changées']];
+
+// E-mail aux apprenants choisis : tout de suite ou à une date précise
+function EnvoiChoisis({ c, ids, fini, flash }) {
+  const [modele, setModele] = useState('inscription');
+  const [quand, setQuand] = useState('maintenant');
+  const [date, setDate] = useState(() => toLocalInput(new Date(Date.now() + 86400000).toISOString()).slice(0, 11) + '08:00');
+  const [busy, setBusy] = useState(false);
+  const n = ids.length;
+  const envoyer = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/api/classes/${c.id}/apprenants/envoyer`, { apprenant_ids: ids, modele, quand: quand === 'plus-tard' ? fromLocalInput(date) : null });
+      flash(r.planifie_le ? `${r.total} e-mail${r.total > 1 ? 's' : ''} programmé${r.total > 1 ? 's' : ''} pour ${fmt.date(r.planifie_le)} : annulable jusqu’au départ.`
+        : `${r.total} e-mail${r.total > 1 ? 's' : ''} mis en file d’envoi.`);
+      fini(r);
+    } catch (e) { flash(e.message, true); }
+    setBusy(false);
+  };
+  return (
+    <div className="envoi-choisis" role="group" aria-label="Envoyer un e-mail aux apprenants sélectionnés">
+      <b>{n} apprenant{n > 1 ? 's' : ''} sélectionné{n > 1 ? 's' : ''}</b>
+      <label className="field">E-mail
+        <select value={modele} onChange={(e) => setModele(e.target.value)}>
+          <option value="inscription">Inscription : lien personnel et calendrier</option>
+          <option value="sessions">Vos sessions : liste détaillée (et liste d’attente)</option>
+        </select>
+      </label>
+      <fieldset className="envoi-quand">
+        <legend>Envoi</legend>
+        <label className="case-option"><input type="radio" name="quand" checked={quand === 'maintenant'} onChange={() => setQuand('maintenant')} /> Maintenant</label>
+        <label className="case-option"><input type="radio" name="quand" checked={quand === 'plus-tard'} onChange={() => setQuand('plus-tard')} /> Le</label>
+        <input type="datetime-local" aria-label="Date et heure de l’envoi" value={date} disabled={quand !== 'plus-tard'} onChange={(e) => setDate(e.target.value)} />
+      </fieldset>
+      <span className="acts">
+        <button className="btn small primary" disabled={busy || (quand === 'plus-tard' && !date)} onClick={envoyer}>
+          {busy ? 'Envoi…' : quand === 'plus-tard' ? `Programmer ${n} e-mail${n > 1 ? 's' : ''}` : `Envoyer ${n} e-mail${n > 1 ? 's' : ''}`}
+        </button>
+        <button className="btn small" onClick={() => fini(null)}>Annuler</button>
+      </span>
+      <span className="muted small">Un envoi programmé part par la file d’envoi à l’heure choisie (heure de votre poste), avec les sessions à jour à ce moment-là.</span>
+    </div>
+  );
+}
+
+function Apprenants({ c, setC, flash, onEnvoi }) {
   const confirm = useConfirm();
   const [ajout, setAjout] = useState('');
   const [tout, setTout] = useState(false);
-  const liste = tout ? c.apprenants : c.apprenants.slice(0, 8);
+  const [q, setQ] = useState('');
+  const [filtre, setFiltre] = useState('tous');
+  const [sel, setSel] = useState(() => new Set());
+  const [envoi, setEnvoi] = useState(false);
+  const filtres = c.apprenants.filter((a) => (filtre === 'tous' || (filtre === 'non' ? !a.notifie : a.a_prevenir))
+    && (!q || `${a.nom} ${a.email} ${a.organisation || ''}`.toLowerCase().includes(q.trim().toLowerCase())));
+  const cherche = q || filtre !== 'tous';
+  const liste = tout || cherche ? filtres : filtres.slice(0, 8);
+  const choisis = [...sel].filter((id) => c.apprenants.some((a) => a.id === id));
+  const tousCoches = filtres.length > 0 && filtres.every((a) => sel.has(a.id));
+  const basculer = (id) => setSel((x) => { const y = new Set(x); if (y.has(id)) y.delete(id); else y.add(id); return y; });
+  const toutCocher = () => setSel((x) => { const y = new Set(x); filtres.forEach((a) => (tousCoches ? y.delete(a.id) : y.add(a.id))); return y; });
+  const compte = (k) => (k === 'tous' ? c.apprenants.length : c.apprenants.filter((a) => (k === 'non' ? !a.notifie : a.a_prevenir)).length);
   const ajouter = async () => {
     const items = ajout.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
     const bad = items.find((x) => !EMAIL.test(x));
@@ -225,6 +282,28 @@ function Apprenants({ c, setC, flash }) {
           <Link className="btn small" to={`/classes/${c.id}/import`}>Importer (Excel)</Link>
           <Link className="btn small" to={`/classes/${c.id}/affectation`}>Affectation aux sessions</Link>
         </span></div>
+      <div className="af-barre">
+        <input className="input" type="search" aria-label="Rechercher un apprenant" placeholder="Rechercher un apprenant (nom, e-mail, organisation)" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="onglets-filtre" role="tablist" aria-label="Filtrer les apprenants">
+          {FILTRES_APPRENANTS.filter(([k]) => k !== 'changes' || c.affectation).map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={filtre === k} className={`onglet ${filtre === k ? 'actif' : ''}`} onClick={() => setFiltre(k)}>{l} · {compte(k)}</button>
+          ))}
+        </div>
+      </div>
+      {filtres.length > 0 && (
+        <label className="case-option small tout-cocher">
+          <input type="checkbox" checked={tousCoches} onChange={toutCocher} />
+          {tousCoches ? 'Tout désélectionner' : `Sélectionner les ${filtres.length} apprenant${filtres.length > 1 ? 's' : ''} affiché${filtres.length > 1 ? 's' : ''}`}
+        </label>
+      )}
+      {choisis.length > 0 && !envoi && (
+        <div className="selection-barre" role="status">
+          <span><b>{choisis.length}</b> sélectionné{choisis.length > 1 ? 's' : ''}</span>
+          <button className="btn small primary" onClick={() => setEnvoi(true)}>Envoyer un e-mail…</button>
+          <button className="lien-btn" onClick={() => setSel(new Set())}>Tout désélectionner</button>
+        </div>
+      )}
+      {envoi && choisis.length > 0 && <EnvoiChoisis c={c} ids={choisis} flash={flash} fini={(r) => { setEnvoi(false); if (r) { setSel(new Set()); onEnvoi?.(); } }} />}
       <div className="ajout-ligne">
         <input aria-label="Adresses e-mail des apprenants" placeholder="Compte Meet ou adresse e-mail (plusieurs : séparées par des virgules)" value={ajout} onChange={(e) => setAjout(e.target.value)} />
         <button className="btn small" onClick={ajouter}>Inscrire</button>
@@ -232,13 +311,19 @@ function Apprenants({ c, setC, flash }) {
       {c.apprenants.length === 0 ? <p className="muted small">Aucun apprenant inscrit.</p> : (
         <div className="table-wrap">
           <table className="t t-pile">
-            <thead><tr><th scope="col">Apprenant</th><th scope="col">Accès</th><th scope="col">Assiduité</th><th scope="col">Lien</th></tr></thead>
+            <thead><tr>
+              <th scope="col" className="col-case"><input type="checkbox" aria-label={tousCoches ? 'Tout désélectionner' : `Sélectionner les ${filtres.length} apprenants affichés`} checked={tousCoches} onChange={toutCocher} /></th>
+              <th scope="col">Apprenant</th><th scope="col">Accès</th><th scope="col">E-mail</th><th scope="col">Assiduité</th><th scope="col">Lien</th></tr></thead>
             <tbody>
+              {liste.length === 0 && <tr><td colSpan={6} className="muted small">Aucun apprenant ne correspond.</td></tr>}
               {liste.map((a) => (
-                <tr key={a.id}>
+                <tr key={a.id} className={sel.has(a.id) ? 'ligne-choisie' : ''}>
+                  <td className="col-case"><input type="checkbox" aria-label={`Sélectionner ${a.nom || a.email}`} checked={sel.has(a.id)} onChange={() => basculer(a.id)} /></td>
                   <td className="pile-plein"><b>{a.nom || a.email}</b><div className="muted small">{a.email}
                     {c.affectation ? ` · ${a.groupe_id ? `groupe ${c.groupes.find((g) => g.id === a.groupe_id)?.nom} · ` : ''}${a.nb_sessions} session${a.nb_sessions > 1 ? 's' : ''}` : ''}</div></td>
                   <td data-label="Accès"><span className={`badge ${a.compte ? '' : 'prog'}`}>{a.compte ? 'Compte Meet' : 'Externe'}</span></td>
+                  <td data-label="E-mail">{a.notifie ? <span className="small">prévenu {fmt.short(a.notifie_le)}</span> : <span className="badge presence-absent">non prévenu</span>}
+                    {a.a_prevenir && <div className="muted small">sessions changées</div>}</td>
                   <td data-label="Assiduité" className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} sessions` : '—'}</td>
                   <td className="pile-actions"><span className="acts">
                     {a.compte ? <span className="muted small">connexion par son compte</span> : <>
@@ -254,7 +339,7 @@ function Apprenants({ c, setC, flash }) {
         </div>
       )}
       <p className="muted small" style={{ margin: 0 }}>Chaque externe reçoit un lien personnel : pas de code à saisir ni de salle d’attente, et sa présence est comptée à son nom. Un lien se révoque en retirant l’apprenant.</p>
-      {c.apprenants.length > liste.length && <button className="lien-btn" onClick={() => setTout(true)}>Voir les {c.apprenants.length} apprenants</button>}
+      {!cherche && filtres.length > liste.length && <button className="lien-btn" onClick={() => setTout(true)}>Voir les {c.apprenants.length} apprenants</button>}
     </section>
   );
 }
@@ -347,6 +432,7 @@ function FicheFormateur({ c, setC }) {
   const nav = useNavigate();
   const confirm = useConfirm();
   const [msg, flash] = useFlash();
+  const [envois, setEnvois] = useState(0);
   const i = c.indicateurs;
   const p = c.prochaine;
   const archiver = async () => {
@@ -381,7 +467,7 @@ function FicheFormateur({ c, setC }) {
         </div>
       </div>
       {msg && <div className={msg.erreur ? 'error' : 'notice'} role={msg.erreur ? 'alert' : 'status'}>{msg.texte}</div>}
-      <BandeauEnvois classeId={c.id} />
+      <BandeauEnvois classeId={c.id} rafraichir={envois} onFin={async () => setC(await api.get(`/api/classes/${c.id}`))} />
       {c.a_prevenir > 0 && (
         <div className="notice" role="status">
           Les sessions de {c.a_prevenir} apprenant{c.a_prevenir > 1 ? 's ont' : ' a'} changé depuis leur dernier e-mail.{' '}
@@ -399,7 +485,7 @@ function FicheFormateur({ c, setC }) {
       <div className="classe-grille">
         <div className="classe-col">
           <Seances c={c} setC={setC} flash={flash} />
-          <Apprenants c={c} setC={setC} flash={flash} />
+          <Apprenants c={c} setC={setC} flash={flash} onEnvoi={async () => { setEnvois((n) => n + 1); setC(await api.get(`/api/classes/${c.id}`)); }} />
         </div>
         <div className="classe-col">
           <Emargement c={c} flash={flash} />

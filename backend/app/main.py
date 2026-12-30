@@ -10,11 +10,23 @@ from datetime import timedelta
 from fastapi import FastAPI
 from sqlalchemy import select
 
+from . import mailqueue
 from .common import get_runtime
 from .config import get_settings
 from .db import Room, SessionLocal, init_db, utcnow
 from .notify import notify_room
-from .routes import admin, arriere_plans, auth, classes, envois, files, guest, recordings, rooms, webhook
+from .routes import (
+    admin,
+    arriere_plans,
+    auth,
+    classes,
+    envois,
+    files,
+    guest,
+    recordings,
+    rooms,
+    webhook,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("meet")
@@ -78,6 +90,7 @@ async def _reminder_loop():
         try:
             await close_orphan_meetings()
             await asyncio.to_thread(send_due_reminders)
+            await asyncio.to_thread(mailqueue.lancer_planifies)  # envois programmés arrivés à leur heure
             await asyncio.to_thread(recordings.purge_expired)
             await asyncio.to_thread(files.purge_files)
             await asyncio.to_thread(classes.purge_supports_orphelins)
@@ -91,7 +104,6 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     init_db(s.database_url)
     log.info("OpenDevOps Meet : %s (configuration %s)", s.public_url, s.config_path)
-    from . import mailqueue
     if s.redis_url:
         log.info("File d'envoi des e-mails : Redis (service « worker »)")
     else:

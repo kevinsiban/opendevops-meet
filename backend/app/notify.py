@@ -84,3 +84,47 @@ def notify_classe(classe_id: int, apprenant_ids: list[int] | None = None, par: i
         return lot.id
     finally:
         db.close()
+
+
+# --- E-mails choisis par le formateur (immédiats ou programmés) -------------------------------
+
+MODELES = {"inscription": "Inscription (lien et calendrier)", "sessions": "Vos sessions (liste détaillée)"}
+
+
+def preparer_apprenant(classe, a, modele: str):
+    """L'e-mail « inscription » ou « sessions » d'un apprenant (None si la mise en forme échoue)."""
+    return mailer.preparer_inscription(classe, a) if modele == "inscription" else mailer.build_affectation_email(classe, a)
+
+
+def lot_apprenants(db, classe, apprenants, modele: str, *, par: int | None = None, planifie_at=None):
+    """Lot d'e-mails à des apprenants choisis ; programmé si planifie_at (UTC, sans fuseau)."""
+    courriers = []
+    for a in apprenants:
+        m = preparer_apprenant(classe, a, modele)
+        if m:
+            courriers.append(Courrier(a.email, a.nom, m, cible=f"apprenant:{a.id}"))
+        if modele == "sessions":
+            a.a_prevenir = False
+    titre = "Inscriptions" if modele == "inscription" else "Vos sessions"
+    return envoyer_lot(db, f"{titre} · {classe.nom}", courriers, classe_id=classe.id, par=par,
+                       planifie_at=planifie_at, modele=modele)
+
+
+def rafraichir_lot(db, lot) -> None:
+    """Au départ d'un lot programmé : chaque e-mail est recalculé (sessions, liens) ;
+    celui d'un apprenant retiré de la classe entre-temps est annulé."""
+    from . import email_templates as T
+    from .db import Classe, ClasseApprenant
+    classe = db.get(Classe, lot.classe_id) if lot.classe_id else None
+    for msg in lot.messages:
+        if msg.statut != "file":
+            continue
+        kind, _, ident = msg.cible.partition(":")
+        a = db.get(ClasseApprenant, int(ident)) if kind == "apprenant" and ident.isdigit() else None
+        if not classe or classe.archivee or not a or a.classe_id != classe.id:
+            msg.statut, msg.erreur = "annule", "Apprenant retiré de la classe avant l'envoi."
+            continue
+        m = preparer_apprenant(classe, a, lot.modele)
+        if m:
+            msg.destinataire, msg.nom = a.email, (a.nom or "")[:160]
+            msg.sujet, msg.texte, msg.html = m.sujet[:300], T.text(m), T.html(m)

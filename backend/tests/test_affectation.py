@@ -359,3 +359,57 @@ def test_file_redis_priorites_reessais_idempotence(app_ctx, monkeypatch):
     assert SessionLocal().get(EnvoiLot, lot.id).etat == "termine" and urgent.id
     db.close()
     db2.close()
+
+
+# --- E-mails choisis : immédiats ou programmés ---------------------------------------------------
+
+def test_envoyer_a_des_apprenants_maintenant_ou_plus_tard(app_ctx):
+    from datetime import datetime, timedelta, timezone
+
+    from app import mailqueue
+    from app.db import EnvoiLot, SessionLocal
+    f = app_ctx["client"]("formateur")
+    c = new_classe(f, apprenants=APPRENANTS[:3], seances=SEANCES[:2])
+    cid = c["id"]
+    ids = [a["id"] for a in c["apprenants"]]
+    # maintenant : 2 apprenants, e-mail d'inscription
+    avant = boite(app_ctx["tmp"])
+    r = f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:2], "modele": "inscription"})
+    assert r.status_code == 200 and r.json()["total"] == 2 and r.json()["planifie_le"] is None
+    assert sorted(m["To"] for m in nouveaux(app_ctx["tmp"], avant)) == ["a1@client.example", "a2@client.example"]
+    # programmé : rien ne part avant l'heure
+    quand = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    avant = boite(app_ctx["tmp"])
+    r = f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids, "modele": "sessions", "quand": quand})
+    lot = r.json()["lot"]
+    assert f.get(f"/api/envois/{lot}").json()["etat"] == "planifie" and not nouveaux(app_ctx["tmp"], avant)
+    assert any(x["id"] == lot for x in f.get(f"/api/envois?classe_id={cid}&actifs=true").json())
+    assert mailqueue.lancer_planifies() == 0
+    # une session ajoutée entre-temps figure dans l'e-mail (contenu recalculé au départ),
+    # un apprenant retiré entre-temps ne reçoit rien
+    f.post(f"/api/classes/{cid}/seances", json=[{"debut": future(300), "duree_min": 60, "titre": "Module ajouté"}])
+    f.delete(f"/api/classes/{cid}/apprenants/{ids[2]}")
+    db = SessionLocal()
+    db.get(EnvoiLot, lot).planifie_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+    db.commit()
+    db.close()
+    assert mailqueue.lancer_planifies() == 2
+    recus = nouveaux(app_ctx["tmp"], avant)
+    assert sorted(m["To"] for m in recus) == ["a1@client.example", "a2@client.example"]
+    assert "Module ajouté" in recus[0].get_body(("plain",)).get_content()
+    e = f.get(f"/api/envois/{lot}").json()
+    assert e["etat"] == "termine" and e["envoyes"] == 2 and e["annules"] == 1
+    # programmer puis annuler, ou faire partir tout de suite
+    r = f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "quand": quand}).json()
+    assert f.post(f"/api/envois/{r['lot']}/annuler").json()["etat"] == "annule"
+    r = f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "quand": quand}).json()
+    assert f.post(f"/api/envois/{r['lot']}/lancer").json()["envoyes"] == 1
+    # refus : date passée, trop lointaine, modèle inconnu, apprenant d'une autre classe
+    passe = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    loin = (datetime.now(timezone.utc) + timedelta(days=400)).isoformat()
+    assert f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "quand": passe}).status_code == 400
+    assert f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "quand": loin}).status_code == 400
+    assert f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "modele": "x"}).status_code == 400
+    assert f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": [9999]}).status_code == 404
+    assert app_ctx["client"]("formateur2").post(f"/api/classes/{cid}/apprenants/envoyer",
+                                                 json={"apprenant_ids": ids[:1]}).status_code == 404

@@ -45,7 +45,7 @@ def list_envois(classe_id: int | None = None, room_id: int | None = None, actifs
     elif user.role != "admin":
         q = q.where(EnvoiLot.cree_par == user.id)
     if actifs:
-        q = q.where(EnvoiLot.etat.in_(("en_cours", "pause")))
+        q = q.where(EnvoiLot.etat.in_(("planifie", "en_cours", "pause")))
     return [Q.lot_out(x, details=False) for x in db.scalars(q) if peut_suivre(db, user, x)]
 
 
@@ -61,6 +61,7 @@ def pause_envoi(lot_id: int, user: User = Depends(current_user), db: Session = D
         raise HTTPException(409, "Cet envoi n'est pas en cours.")
     Q.pause(db, lot)
     db.commit()
+    db.expire_all()  # la file a pu avancer depuis (envoi immédiat sans Redis)
     return Q.lot_out(lot)
 
 
@@ -71,17 +72,31 @@ def reprendre_envoi(lot_id: int, user: User = Depends(current_user), db: Session
         raise HTTPException(409, "Cet envoi n'est pas en pause.")
     Q.reprendre_lot(db, lot)
     db.commit()
+    db.expire_all()  # la file a pu avancer depuis (envoi immédiat sans Redis)
     return Q.lot_out(lot)
 
 
 @router.post("/envois/{lot_id}/annuler")
 def annuler_envoi(lot_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Annule les e-mails pas encore partis (ceux déjà envoyés le restent)."""
+    """Annule les e-mails pas encore partis (ceux déjà envoyés le restent), ou un envoi programmé."""
     lot = _lot(db, lot_id, user)
-    if lot.etat not in ("en_cours", "pause"):
+    if lot.etat not in ("en_cours", "pause", "planifie"):
         raise HTTPException(409, "Cet envoi est déjà terminé.")
     Q.annuler(db, lot)
     db.commit()
+    db.expire_all()  # la file a pu avancer depuis (envoi immédiat sans Redis)
+    return Q.lot_out(lot)
+
+
+@router.post("/envois/{lot_id}/lancer")
+def lancer_envoi(lot_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Envoi programmé : le faire partir tout de suite."""
+    lot = _lot(db, lot_id, user)
+    if lot.etat != "planifie":
+        raise HTTPException(409, "Cet envoi n'est pas programmé.")
+    Q.lancer(db, lot)
+    db.commit()
+    db.expire_all()  # la file a pu avancer depuis (envoi immédiat sans Redis)
     return Q.lot_out(lot)
 
 
@@ -92,4 +107,5 @@ def relancer_envoi(lot_id: int, user: User = Depends(current_user), db: Session 
     if not Q.relancer_echecs(db, lot):
         raise HTTPException(400, "Aucun e-mail en échec à relancer.")
     db.commit()
+    db.expire_all()  # la file a pu avancer depuis (envoi immédiat sans Redis)
     return Q.lot_out(lot)
