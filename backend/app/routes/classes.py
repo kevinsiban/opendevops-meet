@@ -3,8 +3,10 @@
 - Une classe est créée par un formateur ou un administrateur ; ses co-formateurs la gèrent aussi.
 - Chaque session est une salle de réunion (Room, classe_id) : démarrage, participation, modération, enregistrement
   et présences passent par les routes des salles de réunions, avec les droits de la classe (voir security.py).
-- Un apprenant est un compte Meet (il passe par « Mes classes ») ou un externe, qui reçoit un lien
-  personnel : pas de code ni de salle d'attente, et sa présence est comptée à son nom.
+- Chaque apprenant reçoit un lien personnel (/c/…) : pas de compte Meet à créer. Pour entrer dans une
+  session démarrée, il donne le code d'accès de la session (dans ses e-mails) et entre aussitôt ; sans le
+  code, il demande l'accès et attend qu'un formateur l'admette (salle d'attente). Sa présence est comptée
+  à son nom. Un apprenant qui a un compte Meet peut aussi passer par « Mes classes ».
 - Émargement : présent à partir du seuil de la classe (75 % par défaut) de la durée réelle de la
   session, reconnexions cumulées ; partiel en dessous ; absent sans connexion. Le formateur corrige.
 - Rediffusion : chaque enregistrement se télécharge par les apprenants pendant la durée de
@@ -14,6 +16,7 @@
 from __future__ import annotations
 
 import csv
+import hmac
 import io
 import logging
 import re
@@ -136,14 +139,23 @@ class ImportIn(BaseModel):
     prevenir: bool = True  # e-mail d'inscription aux nouveaux, et de leurs sessions aux apprenants déjà inscrits
 
 
+class RejoindreIn(BaseModel):
+    code: str = Field("", max_length=20)  # code d'accès de la session ; vide : demander l'accès au formateur
+
+
 class CorrectionIn(BaseModel):
     statut: str | None = None  # present | partiel | absent ; None : revenir au calcul
 
 
 # Accès ------------------------------------------------------------------------------
 
-def load_classe(db: Session, classe_id: int) -> Classe:
-    c = db.get(Classe, classe_id)
+def par_ref(db: Session, ref: str) -> Classe | None:
+    """Classe désignée par sa référence publique (jamais par son numéro interne)."""
+    return db.scalar(select(Classe).where(Classe.ref == ref)) if ref and len(ref) <= 32 else None
+
+
+def load_classe(db: Session, classe_id: str) -> Classe:
+    c = par_ref(db, classe_id)
     if not c or c.archivee:
         raise HTTPException(404, "Classe introuvable.")
     return c
@@ -154,7 +166,7 @@ def peut_supprimer(user: User, c: Classe) -> bool:
     return user.role == "admin" or c.owner_id == user.id
 
 
-def trainer_classe(db: Session, classe_id: int, user: User) -> Classe:
+def trainer_classe(db: Session, classe_id: str, user: User) -> Classe:
     c = load_classe(db, classe_id)
     if not is_trainer(user, c):
         raise HTTPException(404, "Classe introuvable.")
@@ -260,6 +272,7 @@ def seance_out(db: Session, room: Room, *, formateur: bool) -> dict:
            "enregistrement_auto": room.enregistrement_auto, "arriere_plan": room.arriere_plan or ""}
     if formateur:
         out["groupe_id"], out["places"] = room.groupe_id, room.places
+        out["code_acces"] = room.code_acces  # à donner à un apprenant qui n'a plus son e-mail
         out["affectes"] = AF.occupees(db, room)
     if formateur and out["termine"]:
         e = emargement(db, room)
@@ -309,7 +322,7 @@ def classe_resume(db: Session, c: Classe, user: User) -> dict:
     a = None if is_trainer(user, c) else learner_of(user, c)
     seances = [r for r in seances_actives(c) if a is None or AF.suit(a, r)]
     p = _prochaine(db, c, a)
-    return {"id": c.id, "nom": c.nom, "description": c.description, "formateur": c.owner.nom,
+    return {"id": c.ref, "nom": c.nom, "description": c.description, "formateur": c.owner.nom,
             "role": "formateur" if is_trainer(user, c) else "apprenant", "nb_apprenants": len(c.apprenants),
             "peut_supprimer": peut_supprimer(user, c),
             "nb_seances": len(seances), "nb_terminees": sum(1 for r in seances if seance_terminee(r)),
@@ -322,7 +335,7 @@ def classe_formateur(db: Session, c: Classe, user: User) -> dict:
     seances = seances_actives(c)
     recs = [x for x in (_rediffusion(db, r) for r in seances) if x and x["etat"] == "disponible"]
     return {
-        "id": c.id, "nom": c.nom, "description": c.description, "role": "formateur",
+        "id": c.ref, "nom": c.nom, "description": c.description, "role": "formateur",
         "seuil_presence": c.seuil_presence, "enregistrement_auto": c.enregistrement_auto, "arriere_plan": c.arriere_plan,
         "createur": {"id": c.owner.id, "nom": c.owner.nom}, "peut_supprimer": peut_supprimer(user, c),
         "formateurs": [{"id": c.owner.id, "nom": c.owner.nom, "createur": True}]
@@ -334,10 +347,10 @@ def classe_formateur(db: Session, c: Classe, user: User) -> dict:
         "apprenants": [{"id": a.id, "nom": a.nom, "email": a.email, "compte": a.user_id is not None,
                         "organisation": a.organisation, "groupe_id": a.groupe_id,
                         "nb_sessions": len(AF.sessions_de(a)),
-                        "lien": None if a.user_id else s.link("/c/" + a.token), "notifie": a.notifie_at is not None,
+                        "lien": s.link("/c/" + a.token), "notifie": a.notifie_at is not None,
                         "notifie_le": iso(a.notifie_at), "a_prevenir": a.a_prevenir,
                         **par.get(a.id, {})} for a in c.apprenants],
-        "supports": [_support_out(x, f"/api/classes/{c.id}/supports/{x.id}") for x in _supports(db, c)],
+        "supports": [_support_out(x, f"/api/classes/{c.ref}/supports/{x.id}") for x in _supports(db, c)],
         "indicateurs": {"apprenants": len(c.apprenants), "comptes": sum(1 for a in c.apprenants if a.user_id),
                         "externes": sum(1 for a in c.apprenants if not a.user_id), "seances": len(seances),
                         "terminees": sum(1 for r in seances if seance_terminee(r)), "assiduite": moyenne,
@@ -350,7 +363,7 @@ def classe_formateur(db: Session, c: Classe, user: User) -> dict:
 def classe_apprenant(db: Session, c: Classe, a: ClasseApprenant, *, externe: bool) -> dict:
     """Vue d'un apprenant : prochaine session, rediffusions, assiduité, supports."""
     par, _ = _assiduite(db, c)
-    base = f"/api/acces-classe/{a.token}" if externe else f"/api/classes/{c.id}"
+    base = f"/api/acces-classe/{a.token}" if externe else f"/api/classes/{c.ref}"
     seances = []
     miennes = [r for r in seances_actives(c) if AF.statut(a, r)]
     faites = {r.id: emargement(db, r) for r in miennes if seance_terminee(r) and AF.suit(a, r)}
@@ -364,7 +377,7 @@ def classe_apprenant(db: Session, c: Classe, a: ClasseApprenant, *, externe: boo
         so["ma_presence"] = next((x["statut"] for x in e["lignes"] if x["apprenant_id"] == a.id), None) if e else None
         seances.append(so)
     p = _prochaine(db, c, a)
-    return {"id": c.id, "nom": c.nom, "description": c.description, "role": "apprenant", "externe": externe,
+    return {"id": c.ref, "nom": c.nom, "description": c.description, "role": "apprenant", "externe": externe,
             "formateur": c.owner.nom, "moi": {"nom": a.nom or a.email, "email": a.email},
             "seances": seances, "prochaine": next((x for x in seances if p and x["id"] == p.id), None),
             "assiduite": par.get(a.id), "supports": [_support_out(x, f"{base}/supports/{x.id}") for x in _supports(db, c)],
@@ -490,7 +503,13 @@ def create_classe(data: ClasseIn, tasks: BackgroundTasks, user: User = Depends(r
 
 
 @router.get("/classes/{classe_id}")
-def get_classe(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_classe(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # ancien lien /classes/<numéro> (e-mails déjà envoyés) : accepté pour un formateur ou un inscrit de la classe,
+    # qui reçoit la classe avec sa référence (l'interface remplace alors l'adresse) ; sinon 404 comme avant.
+    if classe_id.isdigit() and len(classe_id) < 10:
+        ancienne = db.get(Classe, int(classe_id))
+        if ancienne and not ancienne.archivee and (is_trainer(user, ancienne) or learner_of(user, ancienne)):
+            classe_id = ancienne.ref
     c = load_classe(db, classe_id)
     if is_trainer(user, c):
         return classe_formateur(db, c, user)
@@ -504,7 +523,7 @@ def get_classe(classe_id: int, user: User = Depends(current_user), db: Session =
 
 
 @router.patch("/classes/{classe_id}")
-def update_classe(classe_id: int, data: ClassePatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def update_classe(classe_id: str, data: ClassePatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     for f in ("nom", "description", "seuil_presence", "enregistrement_auto"):
         v = getattr(data, f)
@@ -525,7 +544,7 @@ def update_classe(classe_id: int, data: ClassePatch, user: User = Depends(curren
 
 
 @router.delete("/classes/{classe_id}")
-async def archive_classe(classe_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+async def archive_classe(classe_id: str, tasks: BackgroundTasks, user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
     """Archive la classe : les sessions à venir sont annulées (les apprenants sont prévenus)."""
     c = trainer_classe(db, classe_id, user)
@@ -546,7 +565,7 @@ async def archive_classe(classe_id: int, tasks: BackgroundTasks, user: User = De
 
 
 @router.delete("/classes/{classe_id}/definitivement")
-async def delete_classe(classe_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+async def delete_classe(classe_id: str, tasks: BackgroundTasks, user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
     """Supprime définitivement la classe : créateur ou administrateur. Elle disparaît aussitôt (archivée, sessions
     annulées, liens personnels désactivés) ; ensuite, en tâche de fond, les apprenants des sessions à venir sont
@@ -605,7 +624,7 @@ def effacer_classe(classe_id: int) -> None:
 # Sessions -----------------------------------------------------------------------------
 
 @router.post("/classes/{classe_id}/seances", status_code=201)
-def add_seances(classe_id: int, data: list[SeanceIn], user: User = Depends(current_user), db: Session = Depends(get_db)):
+def add_seances(classe_id: str, data: list[SeanceIn], user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     if not data:
         raise HTTPException(400, "Aucune session à ajouter.")
@@ -619,7 +638,7 @@ def add_seances(classe_id: int, data: list[SeanceIn], user: User = Depends(curre
 
 
 @router.patch("/classes/{classe_id}/seances/{room_id}")
-def update_seance(classe_id: int, room_id: int, data: SeancePatch, tasks: BackgroundTasks,
+def update_seance(classe_id: str, room_id: int, data: SeancePatch, tasks: BackgroundTasks,
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -652,7 +671,7 @@ def update_seance(classe_id: int, room_id: int, data: SeancePatch, tasks: Backgr
 
 
 @router.delete("/classes/{classe_id}/seances/{room_id}")
-def cancel_seance(classe_id: int, room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+def cancel_seance(classe_id: str, room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -668,7 +687,7 @@ def cancel_seance(classe_id: int, room_id: int, tasks: BackgroundTasks, user: Us
 # Apprenants --------------------------------------------------------------------------
 
 @router.post("/classes/{classe_id}/apprenants", status_code=201)
-def add_apprenants(classe_id: int, data: list[ApprenantIn], tasks: BackgroundTasks,
+def add_apprenants(classe_id: str, data: list[ApprenantIn], tasks: BackgroundTasks,
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     added = _add_apprenants(db, c, data)
@@ -682,7 +701,7 @@ def add_apprenants(classe_id: int, data: list[ApprenantIn], tasks: BackgroundTas
 
 
 @router.delete("/classes/{classe_id}/apprenants/{apprenant_id}")
-def remove_apprenant(classe_id: int, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def remove_apprenant(classe_id: str, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Retire l'apprenant : son lien personnel cesse aussitôt de fonctionner."""
     c = trainer_classe(db, classe_id, user)
     a = next((x for x in c.apprenants if x.id == apprenant_id), None)
@@ -700,7 +719,7 @@ def remove_apprenant(classe_id: int, apprenant_id: int, user: User = Depends(cur
 
 
 @router.patch("/classes/{classe_id}/apprenants/{apprenant_id}")
-def update_apprenant(classe_id: int, apprenant_id: int, data: ApprenantPatch, user: User = Depends(current_user),
+def update_apprenant(classe_id: str, apprenant_id: int, data: ApprenantPatch, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
     """Nom, organisation et groupe d'un apprenant (changer de groupe recalcule ses sessions « groupe »)."""
     c = trainer_classe(db, classe_id, user)
@@ -721,7 +740,7 @@ def update_apprenant(classe_id: int, apprenant_id: int, data: ApprenantPatch, us
 
 
 @router.post("/classes/{classe_id}/apprenants/envoyer")
-def envoyer_apprenants(classe_id: int, data: EnvoiApprenantsIn, user: User = Depends(current_user),
+def envoyer_apprenants(classe_id: str, data: EnvoiApprenantsIn, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
     """E-mail aux apprenants choisis, tout de suite ou à une date précise (envoi programmé, annulable).
     Un envoi programmé est recalculé au départ : il donne les sessions et liens à jour."""
@@ -751,7 +770,7 @@ def envoyer_apprenants(classe_id: int, data: EnvoiApprenantsIn, user: User = Dep
 # Groupes et affectation aux sessions --------------------------------------------------
 
 @router.post("/classes/{classe_id}/groupes", status_code=201)
-def add_groupe(classe_id: int, data: GroupeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def add_groupe(classe_id: str, data: GroupeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     nom = data.nom.strip()
     if any(g.nom.lower() == nom.lower() for g in c.groupes):
@@ -762,7 +781,7 @@ def add_groupe(classe_id: int, data: GroupeIn, user: User = Depends(current_user
 
 
 @router.patch("/classes/{classe_id}/groupes/{groupe_id}")
-def update_groupe(classe_id: int, groupe_id: int, data: GroupeIn, user: User = Depends(current_user),
+def update_groupe(classe_id: str, groupe_id: int, data: GroupeIn, user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     g = next((x for x in c.groupes if x.id == groupe_id), None)
@@ -777,7 +796,7 @@ def update_groupe(classe_id: int, groupe_id: int, data: GroupeIn, user: User = D
 
 
 @router.delete("/classes/{classe_id}/groupes/{groupe_id}")
-def delete_groupe(classe_id: int, groupe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def delete_groupe(classe_id: str, groupe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Supprime le groupe : ses apprenants restent inscrits, sans groupe ; ses sessions s'ouvrent à tous."""
     c = trainer_classe(db, classe_id, user)
     g = next((x for x in c.groupes if x.id == groupe_id), None)
@@ -799,14 +818,14 @@ def delete_groupe(classe_id: int, groupe_id: int, user: User = Depends(current_u
 
 
 @router.get("/classes/{classe_id}/affectations")
-def get_affectations(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_affectations(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Grille apprenants × sessions : affecté, en attente ou non concerné, avec les places de chaque session."""
     c = trainer_classe(db, classe_id, user)
     return AF.grille(db, c)
 
 
 @router.put("/classes/{classe_id}/affectations")
-def set_affectations(classe_id: int, data: AffectationsIn, user: User = Depends(current_user),
+def set_affectations(classe_id: str, data: AffectationsIn, user: User = Depends(current_user),
                      db: Session = Depends(get_db)):
     """Applique des changements de la grille (ou de la vue par session). Active l'affectation si besoin."""
     c = trainer_classe(db, classe_id, user)
@@ -832,7 +851,7 @@ def set_affectations(classe_id: int, data: AffectationsIn, user: User = Depends(
 
 
 @router.post("/classes/{classe_id}/affectations/prevenir")
-def prevenir(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def prevenir(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """« Enregistrer et prévenir » : un e-mail à chaque apprenant dont les sessions ont changé,
     par la file d'envoi. Renvoie le lot pour suivre la progression."""
     from .. import mailer
@@ -859,7 +878,7 @@ def prevenir(classe_id: int, user: User = Depends(current_user), db: Session = D
 
 
 @router.post("/classes/{classe_id}/apprenants/{apprenant_id}/renvoyer")
-def resend_link(classe_id: int, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def resend_link(classe_id: str, apprenant_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     a = next((x for x in c.apprenants if x.id == apprenant_id), None)
     if not a:
@@ -873,7 +892,7 @@ def resend_link(classe_id: int, apprenant_id: int, user: User = Depends(current_
 # Import Excel / CSV et export ----------------------------------------------------------
 
 @router.post("/classes/{classe_id}/import/analyse")
-async def import_analyse(classe_id: int, fichier: UploadFile, correspondance: str = Form(default=""),
+async def import_analyse(classe_id: str, fichier: UploadFile, correspondance: str = Form(default=""),
                          creer_groupes: bool = Form(default=True), user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
     """Lit le fichier, reconnaît les colonnes (ou applique « correspondance », JSON champ -> colonne)
@@ -904,7 +923,7 @@ async def import_analyse(classe_id: int, fichier: UploadFile, correspondance: st
 
 
 @router.post("/classes/{classe_id}/import/verifier")
-def import_verifier(classe_id: int, data: ImportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def import_verifier(classe_id: str, data: ImportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Vérifie à nouveau les lignes (après une correction dans l'interface)."""
     from .. import import_apprenants as IMP
     c = trainer_classe(db, classe_id, user)
@@ -912,7 +931,7 @@ def import_verifier(classe_id: int, data: ImportIn, user: User = Depends(current
 
 
 @router.post("/classes/{classe_id}/import/valider")
-def import_valider(classe_id: int, data: ImportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def import_valider(classe_id: str, data: ImportIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Inscrit les apprenants valides, crée les groupes, applique les sessions ; les lignes en erreur sont ignorées.
     Les e-mails partent par la file d'envoi (lots renvoyés pour suivre la progression)."""
     from .. import import_apprenants as IMP
@@ -977,7 +996,7 @@ def import_valider(classe_id: int, data: ImportIn, user: User = Depends(current_
 
 
 @router.get("/classes/{classe_id}/import/modele.xlsx")
-def import_modele(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def import_modele(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Modèle Excel à remplir : mode d'emploi, apprenants (une ligne d'exemple), sessions de la classe."""
     from ..export_excel import modele
     c = trainer_classe(db, classe_id, user)
@@ -985,7 +1004,7 @@ def import_modele(classe_id: int, user: User = Depends(current_user), db: Sessio
 
 
 @router.get("/classes/{classe_id}/affectations.xlsx")
-def export_affectations(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_affectations(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Affectations de la classe : une ligne par apprenant, une colonne par session."""
     from ..export_excel import affectations
     c = trainer_classe(db, classe_id, user)
@@ -1002,13 +1021,13 @@ def _xlsx(contenu: bytes, nom: str) -> StreamingResponse:
 # Émargement --------------------------------------------------------------------------
 
 @router.get("/classes/{classe_id}/seances/{room_id}/emargement")
-def get_emargement(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_emargement(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     return {"classe": c.nom, **emargement(db, _seance(db, c, room_id))}
 
 
 @router.put("/classes/{classe_id}/seances/{room_id}/emargement/{apprenant_id}")
-def correct_emargement(classe_id: int, room_id: int, apprenant_id: int, data: CorrectionIn,
+def correct_emargement(classe_id: str, room_id: int, apprenant_id: int, data: CorrectionIn,
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -1030,7 +1049,7 @@ def correct_emargement(classe_id: int, room_id: int, apprenant_id: int, data: Co
 
 
 @router.get("/classes/{classe_id}/seances/{room_id}/emargement.csv")
-def emargement_csv(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def emargement_csv(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     e = emargement(db, _seance(db, c, room_id))
     buf = io.StringIO()
@@ -1048,7 +1067,7 @@ def emargement_csv(classe_id: int, room_id: int, user: User = Depends(current_us
 
 
 @router.get("/classes/{classe_id}/seances/{room_id}/presence-direct")
-async def live_presence(classe_id: int, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def live_presence(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Pendant la session : apprenants connectés et absents à cet instant."""
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -1074,7 +1093,7 @@ def _safe_name(name: str) -> str:
 
 
 @router.post("/classes/{classe_id}/supports", status_code=201)
-async def upload_support(classe_id: int, fichier: UploadFile, seance_id: int | None = Form(default=None),
+async def upload_support(classe_id: str, fichier: UploadFile, seance_id: int | None = Form(default=None),
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     if seance_id is not None:
@@ -1095,7 +1114,7 @@ async def upload_support(classe_id: int, fichier: UploadFile, seance_id: int | N
             out.write(chunk)
     sup.taille = size
     db.commit()
-    return _support_out(sup, f"/api/classes/{c.id}/supports/{sup.id}")
+    return _support_out(sup, f"/api/classes/{c.ref}/supports/{sup.id}")
 
 
 def _send_support(sup: ClasseSupport) -> FileResponse:
@@ -1106,7 +1125,7 @@ def _send_support(sup: ClasseSupport) -> FileResponse:
 
 
 @router.get("/classes/{classe_id}/supports/{support_id}")
-def download_support(classe_id: int, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def download_support(classe_id: str, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = load_classe(db, classe_id)
     if not (is_trainer(user, c) or learner_of(user, c)):
         raise HTTPException(404, "Classe introuvable.")
@@ -1117,7 +1136,7 @@ def download_support(classe_id: int, support_id: str, user: User = Depends(curre
 
 
 @router.delete("/classes/{classe_id}/supports/{support_id}")
-def delete_support(classe_id: int, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def delete_support(classe_id: str, support_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     sup = db.get(ClasseSupport, support_id)
     if not sup or sup.classe_id != c.id:
@@ -1136,18 +1155,62 @@ def external_view(token: str, db: Session = Depends(get_db)):
     return classe_apprenant(db, a.classe, a, externe=True)
 
 
+MAX_ESSAIS_CODE = 8
+_essais_code: dict[str, int] = {}  # codes erronés par lien personnel (mémoire du processus)
+
+
+def _entree(db: Session, a: ClasseApprenant, r: Room) -> dict:
+    return {"statut": "admis", "token": make_token(r, a.identity, a.nom or a.email, admin=False),
+            "url": get_settings().ws_url, "salon": room_out(db, r), "externe": True}
+
+
 @router.post("/acces-classe/{token}/seances/{room_id}/rejoindre")
-def external_join(token: str, room_id: int, db: Session = Depends(get_db)):
-    """Entrée directe dans une session démarrée : pas de code, pas de salle d'attente."""
+def external_join(token: str, room_id: int, data: RejoindreIn | None = None, db: Session = Depends(get_db)):
+    """Session démarrée, par le lien personnel : avec le code d'accès de la session, entrée aussitôt ;
+    sans code, demande d'accès en salle d'attente (un formateur admet), suivie par /demande/{ticket}."""
+    from ..db import WaitingEntry
     a = by_token(db, token)
     r = _seance(db, a.classe, room_id)
     if not AF.suit(a, r):
         raise HTTPException(403, "Vous n'êtes pas affecté(e) à cette session"
                                  + (" : vous êtes sur liste d'attente." if AF.statut(a, r) == AF.ATTENTE else "."))
-    if not active_meeting(db, r):
+    m = active_meeting(db, r)
+    if not m:
         raise HTTPException(409, "La session n'a pas encore commencé : le formateur doit la démarrer.")
-    return {"token": make_token(r, a.identity, a.nom or a.email, admin=False), "url": get_settings().ws_url,
-            "salon": room_out(db, r), "externe": True}
+    code = (data.code if data else "").strip().replace(" ", "")
+    if code:
+        if _essais_code.get(token, 0) >= MAX_ESSAIS_CODE:
+            raise HTTPException(429, "Trop de codes erronés : demandez l'accès au formateur.")
+        if not hmac.compare_digest(code, r.code_acces):
+            _essais_code[token] = _essais_code.get(token, 0) + 1
+            raise HTTPException(403, "Code d'accès incorrect. Il figure dans vos e-mails de la session ; "
+                                     "sinon, demandez l'accès au formateur.")
+        _essais_code.pop(token, None)
+        return _entree(db, a, r)
+    w = db.scalar(select(WaitingEntry).where(WaitingEntry.meeting_id == m.id, WaitingEntry.apprenant_id == a.id,
+                                             WaitingEntry.statut == "attente"))
+    if not w:
+        w = WaitingEntry(room_id=r.id, meeting_id=m.id, nom=a.nom or a.email, apprenant_id=a.id)
+        db.add(w)
+        db.commit()
+    return {"statut": "attente", "ticket": w.ticket}
+
+
+@router.get("/acces-classe/{token}/demande/{ticket}")
+def external_demande(token: str, ticket: str, db: Session = Depends(get_db)):
+    """Demande d'accès sans code : attente, admis (avec le jeton d'entrée) ou refusée."""
+    from ..db import WaitingEntry
+    a = by_token(db, token)
+    w = db.scalar(select(WaitingEntry).where(WaitingEntry.ticket == ticket))
+    if not w or w.apprenant_id != a.id:
+        raise HTTPException(404, "Demande introuvable.")
+    r = _seance(db, a.classe, w.room_id)
+    m = active_meeting(db, r)
+    if not m or m.id != w.meeting_id or w.statut == "refuse":
+        return {"statut": "refuse", "ticket": w.ticket}
+    if w.statut == "admis":
+        return {**_entree(db, a, r), "ticket": w.ticket}
+    return {"statut": "attente", "ticket": w.ticket}
 
 
 @router.get("/acces-classe/{token}/supports/{support_id}")

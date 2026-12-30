@@ -1,6 +1,7 @@
-// Apprenant externe : /c/:token (lien personnel reçu par e-mail). Pas de compte, pas de code,
-// pas de salle d'attente : le lien identifie l'apprenant et sert à compter sa présence.
-import { useEffect, useState } from 'react';
+// Apprenant : /c/:token (lien personnel reçu par e-mail), sans compte Meet. Le lien identifie l'apprenant
+// et compte sa présence. Pour entrer dans une session : son code d'accès (dans les e-mails), ou une demande
+// d'accès en salle d'attente, qu'un formateur accepte.
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Marque } from '../components/Layout.jsx';
@@ -16,6 +17,9 @@ export default function ClasseAcces() {
   const [conn, setConn] = useState(null);
   const [choices, setChoices] = useState(null);
   const [fin, setFin] = useState(null);
+  const [code, setCode] = useState('');
+  const [attente, setAttente] = useState(null);  // { ticket } pendant la demande d'accès
+  const sondage = useRef(null);
   const app = useAppareils({ micOff: true });
   const effet = useEffet({ cle: `classe-${token}`, defaut: seance?.arriere_plan || '', externe: true, attendre: !seance });
 
@@ -26,12 +30,28 @@ export default function ClasseAcces() {
     return () => clearInterval(t);
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const entrer = async (e) => {
+  const admis = (r) => { setAttente(null); setChoices(app.choix(c.moi.nom)); setConn(r); };
+  // demande d'accès sans code : on attend la décision du formateur
+  useEffect(() => {
+    if (!attente) return undefined;
+    const tour = async () => {
+      try {
+        const r = await api.get(`/api/acces-classe/${token}/demande/${attente.ticket}`);
+        if (r.statut === 'admis') admis(r);
+        else if (r.statut === 'refuse') { setAttente(null); setErr('Le formateur n’a pas accepté votre demande, ou la session est terminée.'); }
+        else sondage.current = setTimeout(tour, 2500);
+      } catch (ex) { setAttente(null); setErr(ex.message); }
+    };
+    sondage.current = setTimeout(tour, 2500);
+    return () => clearTimeout(sondage.current);
+  }, [attente]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const entrer = async (e, sansCode = false) => {
     e?.preventDefault();
     setErr('');
     try {
-      const r = await api.post(`/api/acces-classe/${token}/seances/${seance.id}/rejoindre`);
-      setChoices(app.choix(c.moi.nom)); setConn(r);
+      const r = await api.post(`/api/acces-classe/${token}/seances/${seance.id}/rejoindre`, { code: sansCode ? '' : code });
+      if (r.statut === 'attente') setAttente(r); else admis(r);
     } catch (ex) { setErr(ex.message); }
   };
 
@@ -45,7 +65,7 @@ export default function ClasseAcces() {
   const titre = seance ? `${c.nom} · session ${seance.numero}` : c.nom;
   if (fin) {
     return <Fin info={fin} titre={titre} organisateur={c.formateur} invite
-      rejoindre={fin.raison !== 'terminee' ? () => { setFin(null); entrer(); } : null}
+      rejoindre={fin.raison !== 'terminee' ? () => { setFin(null); entrer(null, !code); } : null}
       actions={<button className="btn grand" onClick={() => { setFin(null); setSeance(null); charger(); }}>Retour à ma classe</button>} />;
   }
   if (conn && choices) {
@@ -66,8 +86,20 @@ export default function ClasseAcces() {
               <p>Formateur : {c.formateur}</p>
             </div>
             <div className="field">Vous entrez sous le nom<span className="readonly">{c.moi.nom}</span></div>
+            {attente ? (
+              <div className="notice" role="status">
+                <b>Demande envoyée au formateur.</b> Restez sur cette page : vous entrerez dès qu’il aura accepté.
+                <div style={{ marginTop: 8 }}><button type="button" className="btn small" onClick={() => setAttente(null)}>Annuler la demande</button></div>
+              </div>
+            ) : <>
+              <label className="field">Code d’accès de la session
+                <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)}
+                  placeholder="dans vos e-mails de la session" maxLength={20} />
+              </label>
+              <button className="btn primary block grand" disabled={!code.trim()}>Rejoindre la session</button>
+              <button type="button" className="btn block" onClick={() => entrer(null, true)}>Je n’ai pas le code : demander l’accès au formateur</button>
+            </>}
             <p className="help">Mode cours : votre micro et votre caméra restent coupés. Levez la main pour demander la parole.</p>
-            <button className="btn primary block grand">Rejoindre la session</button>
           </form>
         </main>
       </div>

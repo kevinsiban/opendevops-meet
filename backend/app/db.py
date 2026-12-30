@@ -20,6 +20,15 @@ def new_token(n: int = 24) -> str:
     return secrets.token_urlsafe(n)
 
 
+REF_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def new_ref(n: int = 22) -> str:
+    """Identifiant public d'une classe dans les adresses : 22 caractères aléatoires (environ 113 bits),
+    impossible à deviner à partir d'une autre classe."""
+    return "".join(secrets.choice(REF_ALPHABET) for _ in range(n))
+
+
 def new_code() -> str:
     return f"{secrets.randbelow(10**6):06d}"
 
@@ -135,6 +144,8 @@ class WaitingEntry(Base):
     nom: Mapped[str] = mapped_column(String(160))
     ticket: Mapped[str] = mapped_column(String(80), unique=True, default=new_token)
     statut: Mapped[str] = mapped_column(String(20), default="attente")  # attente | admis | refuse
+    # apprenant d'une classe venu par son lien personnel sans le code : sa présence est comptée à son nom
+    apprenant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -174,6 +185,8 @@ class Classe(Base):
     """Classe virtuelle : formateurs, apprenants (comptes ou externes) et sessions (des salles de réunions)."""
     __tablename__ = "classes"
     id: Mapped[int] = mapped_column(primary_key=True)
+    # identifiant public (adresses /classes/<ref> et API) : le numéro interne n'est jamais montré
+    ref: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_ref)
     nom: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
@@ -374,6 +387,15 @@ def init_db(database_url: str) -> None:
     SessionLocal.configure(bind=_engine)
     Base.metadata.create_all(_engine)
     _add_missing_columns(_engine)
+    _donner_ref_aux_classes(_engine)
+
+
+def _donner_ref_aux_classes(engine) -> None:
+    """Base existante : une référence aléatoire pour chaque classe qui n'en a pas, et l'index unique."""
+    with engine.begin() as conn:
+        for (cid,) in conn.execute(text("SELECT id FROM classes WHERE ref IS NULL OR ref = ''")).all():
+            conn.execute(text("UPDATE classes SET ref = :r WHERE id = :i"), {"r": new_ref(), "i": cid})
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_classes_ref ON classes (ref)"))
 
 
 def _add_missing_columns(engine) -> None:

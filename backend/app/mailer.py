@@ -234,9 +234,13 @@ def invitation(room: Room, to: str, nom: str, kind: str = "invitation") -> bool:
 # --- Classes virtuelles -------------------------------------------------------------
 
 def lien_apprenant(a) -> str:
-    """Compte Meet : la fiche de la classe ; externe : son lien personnel (sans code ni salle d'attente)."""
-    s = get_settings()
-    return s.link(f"/classes/{a.classe_id}") if a.user_id else s.link("/c/" + a.token)
+    """Lien personnel de l'apprenant (sans compte Meet) : sa classe, ses sessions, ses rediffusions.
+    Pour entrer dans une session, le code d'accès de la session, ou l'accord du formateur."""
+    return get_settings().link("/c/" + a.token)
+
+
+PERSO = ("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas. Pour entrer dans "
+         "une session, saisissez son code d’accès ; sans le code, demandez l’accès : le formateur vous fera entrer.")
 
 
 def _seance_libelle(room: Room) -> str:
@@ -251,13 +255,13 @@ def build_seance_email(room: Room, a, kind: str) -> T.Email:
     formateur = classe.owner.nom
     libelle = _seance_libelle(room)
     raison = f"Vous recevez cet e-mail parce que vous êtes inscrit(e) à la classe « {classe.nom} »."
-    perso = [] if a.user_id else ["Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas."]
+    perso = [PERSO]
     if kind == "demarrage":
         return T.Email(
             sujet=f"La session a commencé : {classe.nom}", sur_titre="Session en cours", titre="La session a commencé",
             salutation=T.salutation(a.nom),
             intro=f"{formateur} vient de démarrer la session « {libelle} ». Vous pouvez la rejoindre dès maintenant.",
-            lignes=[("Classe", classe.nom), ("Session", libelle)],
+            lignes=[("Classe", classe.nom), ("Session", libelle)], code=room.code_acces,
             bouton=T.Bouton("Rejoindre la session", lien, T.VERT, "#FFFFFF"), lien_secours=lien,
             notes=perso, raison=raison, accent=T.VERT, couleur_sur_titre="#3F6B1F")
     if kind == "annulation":
@@ -271,7 +275,7 @@ def build_seance_email(room: Room, a, kind: str) -> T.Email:
         sujet=(f"Rappel : {classe.nom}, {libelle}" if kind == "rappel" else f"Session modifiée : {classe.nom}"),
         sur_titre="Rappel" if kind == "rappel" else "Session modifiée", titre=titre, salutation=T.salutation(a.nom),
         intro=f"Session « {libelle} » de la classe « {classe.nom} ».",
-        lignes=_quand(room) + [("Formateur", formateur)],
+        lignes=_quand(room) + [("Formateur", formateur)], code=room.code_acces,
         bouton=T.Bouton("Rejoindre la session", lien), lien_secours=lien,
         notes=["Le bouton s’active quand le formateur démarre la session."] + perso, raison=raison)
 
@@ -290,7 +294,9 @@ def seance(room: Room, a, kind: str) -> bool:
 
 
 def _liste_sessions(rooms: list[Room]) -> list[tuple[str, str]]:
-    return [(_seance_libelle(r), f"{jour_fr(r.debut)} · {heures_fr(r)}" if r.debut else "date à venir") for r in rooms]
+    """(Session, date · code d'accès) : le code permet d'entrer sans attendre le formateur."""
+    return [(_seance_libelle(r), (f"{jour_fr(r.debut)} · {heures_fr(r)}" if r.debut else "date à venir")
+             + f" · code {r.code_acces}") for r in rooms]
 
 
 def build_affectation_email(classe, a) -> T.Email | None:
@@ -308,8 +314,7 @@ def build_affectation_email(classe, a) -> T.Email | None:
                          + ". Vous serez prévenu(e) si une place se libère.")
         if not affectees:
             notes.insert(0, "Aucune session à venir ne vous est affectée pour le moment.")
-        if not a.user_id:
-            notes.append("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas.")
+        notes.append(PERSO)
         return T.Email(
             sujet=f"Vos sessions : {classe.nom}", sur_titre="Classe virtuelle", titre="Vos sessions",
             salutation=T.salutation(a.nom),
@@ -327,13 +332,13 @@ def preparer_inscription(classe, a) -> T.Email | None:
         lien = lien_apprenant(a)
         seances = [r for r in sessions_de(a) if r.debut]
         lignes = [("Classe", classe.nom), ("Formateur", classe.owner.nom)]
-        if seances:
-            lignes.append(("Première session", f"{jour_fr(seances[0].debut)} · {heures_fr(seances[0])}"))
-            lignes.append(("Sessions", str(len(seances))))
+        a_venir = [r for r in seances if not r.meetings]
+        lignes += _liste_sessions(a_venir[:12])
+        if len(a_venir) > 12:
+            lignes.append(("Et aussi", f"{len(a_venir) - 12} autres sessions, sur votre page"))
         notes = ["Les sessions sont enregistrées : chaque rediffusion se télécharge pendant "
                  f"{get_settings().recordings.conservation_jours} jours depuis ce lien."] if classe.enregistrement_auto else []
-        if not a.user_id:
-            notes.append("Ce lien vous est personnel : il sert à compter votre présence. Ne le partagez pas.")
+        notes.append(PERSO)
         m = T.Email(
             sujet=f"Inscription : {classe.nom}", sur_titre="Classe virtuelle", titre=classe.nom,
             salutation=T.salutation(a.nom),

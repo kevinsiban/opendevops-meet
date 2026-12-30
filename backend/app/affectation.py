@@ -223,7 +223,7 @@ def grille(db: Session, classe: Classe) -> dict:
         lignes.append({"id": a.id, "nom": a.nom, "email": a.email, "organisation": a.organisation,
                        "groupe_id": a.groupe_id, "compte": a.user_id is not None, "a_prevenir": a.a_prevenir,
                        "sessions": cells, "nb": sum(1 for c in cells.values() if c["statut"] == AFFECTE)})
-    return {"classe": {"id": classe.id, "nom": classe.nom}, "affectation": classe.affectation,
+    return {"classe": {"id": classe.ref, "nom": classe.nom}, "affectation": classe.affectation,
             "groupes": [{"id": g.id, "nom": g.nom, "libelle": g.libelle,
                          "apprenants": sum(1 for a in classe.apprenants if a.groupe_id == g.id)} for g in classe.groupes],
             "sessions": out_sessions, "apprenants": lignes,

@@ -62,7 +62,7 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
         "enregistrement_en_cours": _recording_active(db, room),
         "arriere_plan": room.arriere_plan or "",
         "mode_cours": bool(room.mode_cours),
-        "classe": ({"id": room.classe.id, "nom": room.classe.nom, "numero": seance_numero(room)}
+        "classe": ({"id": room.classe.ref, "nom": room.classe.nom, "numero": seance_numero(room)}
                    if room.classe_id and room.classe else None),
     }
     if manage or full:

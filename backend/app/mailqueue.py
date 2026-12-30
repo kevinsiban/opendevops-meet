@@ -446,6 +446,18 @@ def reprendre() -> int:
 
 # --- Progression et actions sur un lot ----------------------------------------------------
 
+def _ref_classe(lot: EnvoiLot) -> str | None:
+    """Référence publique de la classe d'un lot (le numéro interne n'est pas montré)."""
+    if not lot.classe_id:
+        return None
+    from sqlalchemy.orm import object_session
+
+    from .db import Classe
+    db = object_session(lot)
+    c = db.get(Classe, lot.classe_id) if db else None
+    return c.ref if c else None
+
+
 def lot_out(lot: EnvoiLot, *, details: bool = True) -> dict:
     from .common import iso
     ms = lot.messages
@@ -455,7 +467,7 @@ def lot_out(lot: EnvoiLot, *, details: bool = True) -> dict:
     debit = get_settings().file_envoi.debit_par_minute
     reste = compte["file"] + compte["cours"]
     out = {"id": lot.id, "libelle": lot.libelle, "etat": lot.etat, "priorite": lot.priorite,
-           "classe_id": lot.classe_id, "room_id": lot.room_id, "cree_le": iso(lot.created_at), "fini_le": iso(lot.fin_at),
+           "classe_id": _ref_classe(lot), "room_id": lot.room_id, "cree_le": iso(lot.created_at), "fini_le": iso(lot.fin_at),
            "planifie_le": iso(lot.planifie_at), "modele": lot.modele,
            "total": total, "envoyes": compte["envoye"], "echecs": compte["echec"], "annules": compte["annule"],
            "en_file": compte["file"], "en_cours": compte["cours"],

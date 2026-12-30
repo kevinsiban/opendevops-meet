@@ -178,6 +178,7 @@ function Seances({ c, setC, flash }) {
                 <tr key={s.id} className={s.id === prochaine ? 'prochaine-ligne' : ''}>
                   <td><b>{s.numero}</b></td>
                   <td><b>{fmt.jourHeure(s.debut)}</b><div className="muted small">{fmt.duree(s.duree_min)}{s.titre ? ` · ${s.titre}` : ''}
+                    {!s.termine && s.code_acces ? ` · code ${s.code_acces}` : ''}
                     {groupes ? ` · ${s.groupe_id ? `groupe ${nomGroupe(s.groupe_id)}` : 'tous'} · ${s.affectes}${s.places ? ` / ${s.places} places` : ' affectés'}` : ''}</div></td>
                   <td data-label="Présents">{s.termine ? `${s.presents ?? 0} / ${c.affectation ? s.affectes : c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
                   <td data-label="Rediffusion">{s.rediffusion ? <Rediffusion r={s.rediffusion} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
@@ -326,10 +327,8 @@ function Apprenants({ c, setC, flash, onEnvoi }) {
                     {a.a_prevenir && <div className="muted small">sessions changées</div>}</td>
                   <td data-label="Assiduité" className={a.terminees && a.suivies / a.terminees < 0.5 ? 'txt-rouge' : ''}>{a.terminees ? `${a.suivies} / ${a.terminees} sessions` : '—'}</td>
                   <td className="pile-actions"><span className="acts">
-                    {a.compte ? <span className="muted small">connexion par son compte</span> : <>
-                      <button className="btn small" onClick={() => copier(a)}>Copier le lien</button>
-                      <button className="btn small" onClick={() => renvoyer(a)}>Renvoyer</button>
-                    </>}
+                    <button className="btn small" onClick={() => copier(a)}>Copier le lien</button>
+                    <button className="btn small" onClick={() => renvoyer(a)}>Renvoyer</button>
                     <button className="btn small" aria-label={`Retirer ${a.nom || a.email}`} onClick={() => retirer(a)}>Retirer</button>
                   </span></td>
                 </tr>
@@ -338,7 +337,7 @@ function Apprenants({ c, setC, flash, onEnvoi }) {
           </table>
         </div>
       )}
-      <p className="muted small" style={{ margin: 0 }}>Chaque externe reçoit un lien personnel : pas de code à saisir ni de salle d’attente, et sa présence est comptée à son nom. Un lien se révoque en retirant l’apprenant.</p>
+      <p className="muted small" style={{ margin: 0 }}>Chaque apprenant reçoit un lien personnel, sans compte Meet : sa présence est comptée à son nom. Pour entrer dans une session, il saisit le code d’accès de la session (dans ses e-mails) ; sans le code, il demande l’accès et vous l’admettez depuis la session (onglet Attente). Un lien se révoque en retirant l’apprenant.</p>
       {!cherche && filtres.length > liste.length && <button className="lien-btn" onClick={() => setTout(true)}>Voir les {c.apprenants.length} apprenants</button>}
     </section>
   );
@@ -512,6 +511,8 @@ export default function Classe() {
   const [c, setC] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => { api.get(`/api/classes/${id}`).then(setC).catch((e) => setErr(e.message)); }, [id]);
+  // ancien lien /classes/<numéro> : l'adresse est remplacée par la référence de la classe
+  useEffect(() => { if (c && c.id !== id) nav(`/classes/${c.id}`, { replace: true }); }, [c, id, nav]);
   if (err) return <div className="page"><div className="error">{err}</div></div>;
   if (!c) return <div className="waiting"><div className="spinner" /></div>;
   if (c.role === 'formateur') return <FicheFormateur c={c} setC={setC} />;

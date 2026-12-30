@@ -34,12 +34,13 @@ def _lot(db: Session, lot_id: int, user: User) -> EnvoiLot:
 
 
 @router.get("/envois")
-def list_envois(classe_id: int | None = None, room_id: int | None = None, actifs: bool = False,
+def list_envois(classe_id: str | None = None, room_id: int | None = None, actifs: bool = False,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Derniers envois d'une classe ou d'une salle de réunion (ou les miens) ; actifs : en cours ou en pause."""
     q = select(EnvoiLot).order_by(EnvoiLot.id.desc()).limit(20)
-    if classe_id:
-        q = q.where(EnvoiLot.classe_id == classe_id)
+    if classe_id:  # référence publique de la classe
+        c = db.scalar(select(Classe).where(Classe.ref == classe_id))
+        q = q.where(EnvoiLot.classe_id == (c.id if c else -1))
     elif room_id:
         q = q.where(EnvoiLot.room_id == room_id)
     elif user.role != "admin":
@@ -145,7 +146,7 @@ def rapport_classe(db: Session, c: Classe) -> dict:
             "etat": "echec" if echecs and (not dernier or echecs[-1].id > dernier.id) else
                     ("recu" if dernier else ("programme" if prochain else ("en_file" if attente else "jamais")))})
     return {
-        "classe": {"id": c.id, "nom": c.nom},
+        "classe": {"id": c.ref, "nom": c.nom},
         "resume": {"lots": len(lots), "emails": len(rows), "envoyes": compte["envoye"], "echecs": compte["echec"],
                    "annules": compte["annule"], "en_file": compte["file"] + compte["cours"] - programmes,
                    "programmes": programmes,
@@ -157,21 +158,21 @@ def rapport_classe(db: Session, c: Classe) -> dict:
     }
 
 
-def _classe_formateur(db: Session, classe_id: int, user: User) -> Classe:
-    c = db.get(Classe, classe_id)
+def _classe_formateur(db: Session, classe_id: str, user: User) -> Classe:
+    c = db.scalar(select(Classe).where(Classe.ref == classe_id))
     if not c or not is_trainer(user, c):
         raise HTTPException(404, "Classe introuvable.")
     return c
 
 
 @router.get("/classes/{classe_id}/rapport-envois")
-def get_rapport(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_rapport(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Rapport d'envoi des e-mails de la classe (formateurs de la classe et administrateurs)."""
     return rapport_classe(db, _classe_formateur(db, classe_id, user))
 
 
 @router.get("/classes/{classe_id}/rapport-envois.csv")
-def rapport_csv(classe_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def rapport_csv(classe_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Une ligne par e-mail : envoi groupé, destinataire, objet, état, essais, dates, erreur."""
     import csv
     import io

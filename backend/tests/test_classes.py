@@ -62,7 +62,7 @@ def test_co_formateur(app_ctx):
 
 # --- Lien personnel et mode cours ---------------------------------------------------------
 
-def test_externe_entre_par_son_lien_sans_code(app_ctx):
+def test_apprenant_entre_par_son_lien_avec_le_code(app_ctx):
     f = app_ctx["client"]("formateur")
     c = new_classe(f)
     ext = externe(c)
@@ -74,12 +74,17 @@ def test_externe_entre_par_son_lien_sans_code(app_ctx):
     assert anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre").status_code == 409  # pas démarrée
     tok_f = f.post(f"/api/rooms/{seance}/start").json()["token"]
     assert grants(tok_f)["canPublish"] is True
-    r = anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre").json()
+    code = f.get(f"/api/classes/{c['id']}").json()["seances"][0]["code_acces"]
+    assert anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre", json={"code": "000000x"}).status_code == 403
+    r = anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre", json={"code": code}).json()
+    assert r["statut"] == "admis"
     g = grants(r["token"])
     assert g["canPublish"] is False and g["canPublishData"] is True and g["canUpdateOwnMetadata"] is True
     assert r["salon"]["mode_cours"] is True
     import jwt
     assert jwt.decode(r["token"], options={"verify_signature": False})["sub"] == f"a{ext['id']}"
+    # le lien personnel est envoyé à tous les apprenants, avec ou sans compte Meet
+    assert all(x["lien"] and "/c/" in x["lien"] for x in f.get(f"/api/classes/{c['id']}").json()["apprenants"])
     # apprenant avec compte : entre aussi sans pouvoir publier
     tok_m = app_ctx["client"]("membre").post(f"/api/rooms/{seance}/join").json()["token"]
     assert grants(tok_m)["canPublish"] is False
@@ -111,7 +116,9 @@ def test_rejoindre_et_demarrage_par_e_mail(app_ctx):
     sujets = [m["Subject"] for m in mails(app_ctx["tmp"])]
     assert sujets.count("Inscription : Kubernetes — administration") == 2
     corps = [m.get_body(("plain",)).get_content() for m in mails(app_ctx["tmp"]) if m["To"] == "stagiaire@client.example"]
-    assert "/c/" in corps[0] and "personnel" in corps[0]
+    assert "/c/" in corps[0] and "personnel" in corps[0] and "code" in corps[0]
+    membre = [m.get_body(("plain",)).get_content() for m in mails(app_ctx["tmp"]) if m["To"] == "membre@opendevops-groupe.net"]
+    assert "/c/" in membre[0]  # même avec un compte Meet : lien personnel, sans connexion
     f.post(f"/api/rooms/{c['seances'][0]['id']}/start")
     assert sum(1 for m in mails(app_ctx["tmp"]) if m["Subject"].startswith("La session a commencé")) == 2
     assert app_ctx["client"]("membre").post(f"/api/rooms/{c['seances'][0]['id']}/start").status_code == 403
@@ -352,12 +359,12 @@ def test_suppression_definitive_d_une_classe(app_ctx):
     assert not video.exists() and not any(p.exists() for p in supports)
     db = SessionLocal()
     try:
-        assert db.get(Classe, c["id"]) is None
+        assert db.query(Classe).filter_by(ref=c["id"]).first() is None
         assert db.query(Room).filter(Room.classe_id == c["id"]).count() == 0
         assert db.query(ClasseApprenant).filter(ClasseApprenant.classe_id == c["id"]).count() == 0
         assert db.query(ClasseSupport).count() == 0 and db.query(Recording).count() == 0
         assert db.query(Meeting).count() == 0
-        assert db.get(Classe, garde["id"]) is not None          # l'autre classe est intacte
+        assert db.query(Classe).filter_by(ref=garde["id"]).first() is not None          # l'autre classe est intacte
     finally:
         db.close()
     # administrateur : supprime la classe d'un autre
@@ -368,7 +375,7 @@ def test_suppression_definitive_d_une_classe(app_ctx):
 def test_suppression_d_un_compte(app_ctx):
     """Administrateur uniquement ; ses salles et classes passent à l'administrateur ; ses inscriptions restent
     valables par e-mail ; jamais son propre compte ni le dernier administrateur."""
-    from app.db import ClasseApprenant, ClasseFormateur, Room, SessionLocal, User
+    from app.db import Classe, ClasseApprenant, ClasseFormateur, Room, SessionLocal, User
     ids, adm = app_ctx["ids"], app_ctx["client"]("admin")
     o = app_ctx["client"]("orga")
     salle = o.post("/api/rooms", json={"nom": "Point du lundi", "type": "permanent",
@@ -398,7 +405,7 @@ def test_suppression_d_un_compte(app_ctx):
     db = SessionLocal()
     try:
         a = db.query(ClasseApprenant).filter(ClasseApprenant.email == "membre@opendevops-groupe.net",
-                                             ClasseApprenant.classe_id == classe["id"]).one()
+                                             ClasseApprenant.classe_id == db.query(Classe).filter_by(ref=classe["id"]).one().id).one()
         assert a.user_id is None and a.nom
         token = a.token
     finally:
@@ -416,3 +423,62 @@ def test_suppression_d_un_compte(app_ctx):
     finally:
         db.close()
     assert adm.delete(f"/api/admin/users/{id2}").status_code == 200                      # inactif : possible
+
+
+def test_reference_publique_de_la_classe(app_ctx):
+    """L'adresse d'une classe porte une référence aléatoire, pas son numéro interne."""
+    import re
+
+    from app.db import Classe, SessionLocal
+    f = app_ctx["client"]("formateur")
+    c = new_classe(f)
+    assert re.fullmatch(r"[a-z0-9]{22}", c["id"])
+    autre = new_classe(app_ctx["client"]("formateur2"), nom="Autre classe")
+    assert autre["id"] != c["id"]
+    db = SessionLocal()
+    numero = db.query(Classe).filter_by(ref=c["id"]).one().id
+    db.close()
+    # la référence ouvre la classe ; le numéro n'ouvre rien d'autre que l'ancien lien d'un membre
+    assert f.get(f"/api/classes/{c['id']}").json()["id"] == c["id"]
+    assert f.get(f"/api/classes/{numero}").json()["id"] == c["id"]  # ancien lien : renvoie la référence
+    assert app_ctx["client"]("autre").get(f"/api/classes/{numero}").status_code == 404
+    assert f.get(f"/api/classes/{numero}/affectations").status_code == 404
+    assert f.patch(f"/api/classes/{numero}", json={"nom": "Pirate"}).status_code == 404
+    # e-mails, supports, sessions : la référence partout
+    membre = app_ctx["client"]("membre")
+    vue = membre.get(f"/api/classes/{c['id']}").json()
+    assert vue["id"] == c["id"]
+    from test_meet import mails
+    corps = [m.get_body(("plain",)).get_content() for m in mails(app_ctx["tmp"]) if m["To"] == "membre@opendevops-groupe.net"]
+    assert any("/c/" in x for x in corps) and not any(f"/classes/{numero}" in x for x in corps)
+    room = membre.get(f"/api/rooms/{c['seances'][0]['id']}").json()
+    assert room["classe"]["id"] == c["id"]
+
+
+def test_sans_le_code_le_formateur_admet_l_apprenant(app_ctx):
+    import jwt
+    f = app_ctx["client"]("formateur")
+    c = new_classe(f)
+    ext = externe(c)
+    token = ext["lien"].rsplit("/c/", 1)[1]
+    seance = c["seances"][0]["id"]
+    anon = app_ctx["client"]()
+    f.post(f"/api/rooms/{seance}/start")
+    d = anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre").json()  # sans corps : demande d'accès
+    assert d["statut"] == "attente"
+    assert anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre", json={"code": ""}).json()["ticket"] == d["ticket"]
+    assert anon.get(f"/api/acces-classe/{token}/demande/{d['ticket']}").json() == {"statut": "attente", "ticket": d["ticket"]}
+    attente = f.get(f"/api/rooms/{seance}/waiting").json()
+    assert [w["nom"] for w in attente] == ["Dia Stagiaire"]
+    assert app_ctx["client"]("membre").post(f"/api/rooms/{seance}/waiting/{attente[0]['id']}/admettre").status_code in (403, 404)
+    assert f.post(f"/api/rooms/{seance}/waiting/{attente[0]['id']}/admettre").status_code == 200
+    r = anon.get(f"/api/acces-classe/{token}/demande/{d['ticket']}").json()
+    assert r["statut"] == "admis" and jwt.decode(r["token"], options={"verify_signature": False})["sub"] == f"a{ext['id']}"
+    # un autre lien ne lit pas la demande ; un refus est rendu à l'apprenant
+    autre = new_classe(f, apprenants=[{"email": "x@client.example"}])
+    t2 = autre["apprenants"][0]["lien"].rsplit("/c/", 1)[1]
+    assert anon.get(f"/api/acces-classe/{t2}/demande/{d['ticket']}").status_code == 404
+    d = anon.post(f"/api/acces-classe/{token}/seances/{seance}/rejoindre").json()
+    w = f.get(f"/api/rooms/{seance}/waiting").json()[0]
+    f.post(f"/api/rooms/{seance}/waiting/{w['id']}/refuser")
+    assert anon.get(f"/api/acces-classe/{token}/demande/{d['ticket']}").json()["statut"] == "refuse"

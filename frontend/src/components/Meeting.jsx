@@ -242,14 +242,14 @@ function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaitin
         <button role="tab" aria-selected={onglet === 'discussion'} onClick={() => setOnglet('discussion')}>Discussion</button>
         <button role="tab" aria-selected={onglet === 'participants'} onClick={() => setOnglet('participants')}>Participants · {participants.length}</button>
         {cours && <button role="tab" aria-selected={onglet === 'presence'} onClick={() => setOnglet('presence')}>Présents</button>}
-        {manage && !classe && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
+        {manage && (!classe || waiting.length > 0 || onglet === 'attente') && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
         <button className="panneau-fermer" aria-label="Fermer le panneau" onClick={onFermer}>×</button>
       </div>
       <Chat visible={onglet === 'discussion'} onUnread={onUnread} />
       {onglet === 'participants' && <ListeParticipants roomId={roomId} manage={manage} />}
       {cours && onglet === 'mains' && <MainsLevees roomId={roomId} />}
       {cours && onglet === 'presence' && <PresenceDirecte roomId={roomId} classeId={classe.id} />}
-      {manage && !classe && onglet === 'attente' && <ListeAttente roomId={roomId} waiting={waiting} setWaiting={setWaiting} />}
+      {manage && onglet === 'attente' && <ListeAttente roomId={roomId} waiting={waiting} setWaiting={setWaiting} />}
     </aside>
   );
 }
@@ -554,7 +554,7 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
   const arrivee = useRef(Date.now());
   const stats = useRef({ vus: new Set(), fichiers: 0, presents: 0, enregistrement: false });
   const parMoi = useRef(false);
-  const [waiting, setWaiting] = useAttente(roomId, manage && !classe);
+  const [waiting, setWaiting] = useAttente(roomId, manage);  // session de classe : apprenants venus sans le code
   const confirm = useConfirm();
   const resume = (raison) => ({
     raison, duree_min: Math.round((Date.now() - debut) / 60000), presence_min: Math.round((Date.now() - arrivee.current) / 60000),
