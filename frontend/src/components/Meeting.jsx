@@ -233,12 +233,15 @@ function ListeParticipants({ roomId, manage }) {
   );
 }
 
-function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaiting, onUnread, onFermer }) {
+function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaiting, onUnread, onFermer, onSondages }) {
   const { token } = useContext(MeetingContext);
   const nouveauSondage = useCallback(() => setOnglet('sondages'), [setOnglet]);
   const sondages = useSondagesReunion(token, nouveauSondage);
   const sa = sondages.data?.actif;
   const aRepondre = sa && sa.etat === 'ouvert' && !sa.ma_reponse && !sondages.data?.anime;
+  const sondagesVisibles = Boolean(sondages.data?.anime || sa);
+  // la barre du bas affiche aussi un bouton Sondages (l'onglet peut passer à la ligne)
+  useEffect(() => { onSondages?.({ visibles: sondagesVisibles, aRepondre: Boolean(aRepondre) }); }, [onSondages, sondagesVisibles, aRepondre]);
   const participants = useParticipants();
   const mains = participants.filter((p) => p.attributes?.main).length;
   const cours = manage && classe;
@@ -249,7 +252,7 @@ function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaitin
         <button role="tab" aria-selected={onglet === 'discussion'} onClick={() => setOnglet('discussion')}>Discussion</button>
         <button role="tab" aria-selected={onglet === 'participants'} onClick={() => setOnglet('participants')}>Participants · {participants.length}</button>
         {cours && <button role="tab" aria-selected={onglet === 'presence'} onClick={() => setOnglet('presence')}>Présents</button>}
-        {(sondages.data?.anime || sa) && <button role="tab" aria-selected={onglet === 'sondages'} onClick={() => setOnglet('sondages')}>Sondages{aRepondre ? ' •' : ''}</button>}
+        {sondagesVisibles && <button role="tab" aria-selected={onglet === 'sondages'} onClick={() => setOnglet('sondages')}>Sondages{aRepondre ? ' •' : ''}</button>}
         {manage && (!classe || waiting.length > 0 || onglet === 'attente') && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
         <button className="panneau-fermer" aria-label="Fermer le panneau" onClick={onFermer}>×</button>
       </div>
@@ -438,6 +441,7 @@ const P = {
   discussion: 'M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.5A8 8 0 1 1 21 12z',
   dessin: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   tableau: 'M3 4h18v12H3zM8 21l3-5M16 21l-3-5M7 12l3-3 3 2 4-4',
+  sondage: 'M4 20V11M10 20V5M16 20v-6M21 20H3',
   rec: 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   participants: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6',
 };
@@ -473,7 +477,7 @@ function BoutonEcran({ tableau }) {
   return <Rond label={enabled ? 'Arrêter le partage d’écran' : 'Partager l’écran'} actif={enabled} d={P.ecran} onClick={buttonProps.onClick} disabled={buttonProps.disabled} />;
 }
 
-function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, effet, classe, modeCours, setModeCours }) {
+function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, effet, classe, modeCours, setModeCours, sondages }) {
   const participants = useParticipants();
   const main = useMainLevee();
   const dessin = useDessin();
@@ -493,6 +497,8 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, 
           actif={tableau.ouvert} disabled={tableau.autre} d={P.tableau} onClick={tableau.toggle} /></span>}
         <span className="ctrl-large"><Rond label={main.raised ? 'Baisser la main' : 'Lever la main'} actif={main.raised} onClick={main.toggle}><HandIcon size={22} /></Rond></span>
         {dessin.visible && <span className="ctrl-large"><Rond label={dessin.drawMode ? 'Terminer le dessin' : 'Dessiner sur le partage'} actif={dessin.drawMode} d={P.dessin} onClick={dessin.toggle} /></span>}
+        {sondages?.visibles && <span className="ctrl-large"><Rond label={sondages.aRepondre ? 'Sondages : un sondage attend votre réponse' : 'Sondages'}
+          actif={onglet === 'sondages'} d={P.sondage} onClick={() => ouvrir('sondages')} badge={sondages.aRepondre ? 1 : 0} /></span>}
         <Rond label="Discussion" actif={onglet === 'discussion'} d={P.discussion} onClick={() => ouvrir('discussion')} badge={nonLus} />
         <span className="ctrl-mobile plus-wrap">
           <Rond label="Plus d’actions" actif={plus} onClick={() => setPlus((v) => !v)}>
@@ -505,6 +511,7 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, 
               <button role="menuitem" onClick={() => { main.toggle(); setPlus(false); }}>{main.raised ? 'Baisser la main' : 'Lever la main'}</button>
               {dessin.visible && <button role="menuitem" onClick={() => { dessin.toggle(); setPlus(false); }}>{dessin.drawMode ? 'Terminer le dessin' : 'Dessiner sur le partage'}</button>}
               <button role="menuitem" onClick={() => { ouvrir('participants'); setPlus(false); }}>Participants · {participants.length}</button>
+              {sondages?.visibles && <button role="menuitem" onClick={() => { ouvrir('sondages'); setPlus(false); }}>Sondages{sondages.aRepondre ? ' •' : ''}</button>}
               {manage && <button role="menuitem" disabled={rec.busy} onClick={() => { rec.toggle(); setPlus(false); }}>{rec.isRecording ? 'Arrêter l’enregistrement' : 'Enregistrer la réunion'}</button>}
               {manage && <button role="menuitem" className="danger" onClick={() => { terminer(); setPlus(false); }}>Terminer pour tous</button>}
             </span>
@@ -565,6 +572,7 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
   const sansPublier = Boolean(conn.salon?.mode_cours) && !manage;
   const [onglet, setOnglet] = useState(null);
   const [nonLus, setNonLus] = useState(0);
+  const [sondages, setSondages] = useState(null);
   const debut = useMemo(() => (depuis ? new Date(depuis).getTime() : Date.now()), [depuis]);
   const arrivee = useRef(Date.now());
   const stats = useRef({ vus: new Set(), fichiers: 0, presents: 0, enregistrement: false });
@@ -617,12 +625,12 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
           <div className="meeting-stage"><Conference /></div>
           <div className={`panneau-wrap ${onglet ? 'ouvert' : ''}`}>
             <Panneau roomId={roomId} manage={manage} classe={classe} onglet={onglet || 'cache'} setOnglet={setOnglet} waiting={waiting} setWaiting={setWaiting}
-              onUnread={setNonLus} onFermer={() => setOnglet(null)} />
+              onUnread={setNonLus} onFermer={() => setOnglet(null)} onSondages={setSondages} />
           </div>
         </div>
         <QuitterContexte>{(room) => (
           <Commandes roomId={roomId} manage={manage} onglet={onglet} ouvrir={ouvrir} nonLus={nonLus}
-            quitter={() => quitter(room)} terminer={terminer} effet={effet} classe={classe} modeCours={modeCours} setModeCours={setModeCours} />
+            quitter={() => quitter(room)} terminer={terminer} effet={effet} classe={classe} modeCours={modeCours} setModeCours={setModeCours} sondages={sondages} />
         )}</QuitterContexte>
       </TableauProvider>
       </MeetingContext.Provider>
