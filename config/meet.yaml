@@ -6,7 +6,7 @@
 # Elle peut contenir un port, par exemple https://meet.opendevops-groupe.net:8443.
 # La variable MEET_PUBLIC_URL du fichier .env, si elle est renseignée, l'emporte.
 # La caméra et le micro exigent une adresse en https (sauf http://localhost).
-public_url: https://meet.opendevops-groupe.net
+public_url: https://meet.opendevops-groupe.net:8443
 
 # Fuseau horaire utilisé dans les e-mails et les fichiers d'agenda.
 timezone: Africa/Abidjan
@@ -15,12 +15,12 @@ timezone: Africa/Abidjan
 # Le mot de passe est lu dans la variable SMTP_PASSWORD du fichier .env.
 smtp:
   enabled: true
-  host: smtp.opendevops-groupe.net
+  host: mail.sre-app.net
   port: 587
   # starttls (port 587), ssl (port 465) ou none
   security: starttls
-  username: meet@opendevops-groupe.net
-  from_address: meet@opendevops-groupe.net
+  username: no_reply@sre-app.net  
+  from_address: no_reply@sre-app.net
   from_name: OpenDevOps Meet
 
 # Valeurs par défaut, modifiables ensuite par un administrateur dans
