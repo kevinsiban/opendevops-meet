@@ -318,6 +318,44 @@ class EnvoiMessage(Base):
     lot: Mapped[EnvoiLot] = relationship(back_populates="messages")
 
 
+class Sondage(Base):
+    """Question posée pendant une session (ou une réunion) : préparée dans la classe ou créée sur le moment."""
+    __tablename__ = "sondages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    classe_id: Mapped[int | None] = mapped_column(ForeignKey("classes.id", ondelete="CASCADE"), nullable=True, index=True)
+    room_id: Mapped[int | None] = mapped_column(ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
+    question: Mapped[str] = mapped_column(String(300))
+    type: Mapped[str] = mapped_column(String(10), default="unique")   # unique | multiple | texte
+    options: Mapped[str] = mapped_column(Text, default="[]")          # JSON : libellés des choix
+    anonyme: Mapped[bool] = mapped_column(Boolean, default=False)
+    duree_s: Mapped[int | None] = mapped_column(Integer, nullable=True)  # compte à rebours ; None : sans limite
+    etat: Mapped[str] = mapped_column(String(10), default="brouillon")  # brouillon | ouvert | ferme
+    montrer: Mapped[bool] = mapped_column(Boolean, default=False)       # résultats montrés aux participants
+    ouvert_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ferme_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cree_par: Mapped[str] = mapped_column(String(160), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    room: Mapped[Room | None] = relationship()  # session (ou réunion) où il a été posé
+    reponses: Mapped[list["SondageReponse"]] = relationship(back_populates="sondage", cascade="all, delete-orphan",
+                                                            order_by="SondageReponse.id")
+
+
+class SondageReponse(Base):
+    """Réponse d'un participant (une par participant ; modifiable tant que le sondage est ouvert)."""
+    __tablename__ = "sondage_reponses"
+    __table_args__ = (UniqueConstraint("sondage_id", "identity"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sondage_id: Mapped[int] = mapped_column(ForeignKey("sondages.id", ondelete="CASCADE"), index=True)
+    identity: Mapped[str] = mapped_column(String(80))
+    nom: Mapped[str] = mapped_column(String(160), default="")
+    choix: Mapped[str] = mapped_column(String(200), default="[]")  # JSON : numéros des choix
+    texte: Mapped[str] = mapped_column(String(1000), default="")
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    sondage: Mapped[Sondage] = relationship(back_populates="reponses")
+
+
 class ClasseSupport(Base):
     """Support de cours déposé par un formateur, visible des apprenants pendant toute la classe."""
     __tablename__ = "classe_supports"

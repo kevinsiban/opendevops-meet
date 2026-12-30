@@ -815,3 +815,43 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 }
 .rapport-prog { min-width: 180px; }
 .rapport-prog .barre-envoi { margin-bottom: 4px; }
+
+/* --- Tableau blanc ------------------------------------------------------------------------------- */
+.tableau-outils { flex-wrap: wrap; max-width: calc(100% - 24px); justify-content: center; }
+.tableau-outils .btn.ghost.sel { background: #fff; color: var(--noir); }
+.tableau-epaisseur { height: 28px; border-radius: 4px; border: 1px solid #4A4A4A; background: #292929; color: #fff; font: inherit; font-size: 12px; }
+.tableau-pages { display: inline-flex; align-items: center; gap: 6px; color: #fff; }
+.annot-canvas.on.gomme { cursor: cell; }
+.annot-canvas.on.texte { cursor: text; }
+.tableau-saisie { position: absolute; z-index: 7; min-width: 200px; font: 600 18px Inter, "Segoe UI", Arial, sans-serif; background: rgba(255,255,255,.95); border: 2px dashed var(--orange); border-radius: 4px; padding: 4px 6px; resize: both; }
+.tableau-info { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 6; background: rgba(31,31,31,.92); color: #fff; padding: 6px 12px; border-radius: 6px; }
+@media (max-width: 600px) {
+  .tableau-outils { top: 6px; gap: 4px; padding: 6px; }
+  .tableau-outils .annot-color { width: 20px; height: 20px; }
+}
+
+/* --- Sondages ------------------------------------------------------------------------------------ */
+.sondages { display: flex; flex-direction: column; gap: 12px; }
+.sondage-carte { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; background: rgba(255,255,255,.06); border: 1px solid #3A3A3A; }
+.sondage-tete { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.sondage-repondre { display: flex; flex-direction: column; gap: 8px; }
+.sondage-repondre textarea, .sondage-form textarea, .sondage-form input, .sondage-form select { font: inherit; }
+.meeting .sondage-repondre textarea { background: #1F1F1F; color: #fff; border: 1px solid #4A4A4A; border-radius: 4px; padding: 6px 8px; }
+.sondage-barres { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sondage-barres li { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; align-items: center; gap: 8px; font-size: 13px; }
+.sondage-libelle { overflow: hidden; text-overflow: ellipsis; }
+.sondage-barre { height: 8px; border-radius: 4px; background: rgba(127,127,127,.25); overflow: hidden; }
+.sondage-barre i { display: block; height: 100%; background: var(--orange-vif); transition: width .4s ease; }
+.sondage-pc { font-weight: 600; white-space: nowrap; }
+.sondage-textes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; max-height: 220px; overflow: auto; }
+.sondage-titre { font-size: 13px; margin: 6px 0 0; }
+.sondage-ligne { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.sondage-form { display: flex; flex-direction: column; gap: 10px; }
+.meeting .sondage-form .field input, .meeting .sondage-form .field select, .meeting .sondage-form .field textarea { background: #1F1F1F; color: #fff; border-color: #4A4A4A; }
+.meeting .sondage-form .field { color: #E0E0E0; }
+.sondage-resultat { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--bord); }
+/* panneau de la session : onglets sur deux lignes si besoin, boutons lisibles au survol */
+.panneau-onglets { flex-wrap: wrap; }
+.panneau-onglets button { flex: 1 1 auto; padding: 0 8px; }
+.panneau-liste .btn:hover:not(:disabled), .panneau-liste .btn:focus-visible { background: #3A3C42; border-color: #5A5C62; color: #fff; }
+.panneau-liste .btn.primary:hover:not(:disabled) { background: #A34400; border-color: #A34400; }

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fmt, taille, toLocalInput, fromLocalInput } from '../api.js';
 import { useConfirm } from '../components/Dialog.jsx';
 import { BandeauEnvois } from '../components/Envois.jsx';
+import { SondagesClasse } from '../components/Sondages.jsx';
 import { Marque } from '../components/Layout.jsx';
 
 const STATUT = { present: ['Présent', 'presence-ok'], partiel: ['Partiel', 'presence-partiel'], absent: ['Absent', 'presence-absent'] };
@@ -490,6 +491,7 @@ function FicheFormateur({ c, setC }) {
         <div className="classe-col">
           <Emargement c={c} flash={flash} />
           <Supports c={c} setC={setC} flash={flash} />
+          <SondagesClasse c={c} flash={flash} />
           <section className="card">
             <h2>Règles de la classe</h2>
             <ul className="regles">

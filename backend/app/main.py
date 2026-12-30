@@ -25,6 +25,7 @@ from .routes import (
     guest,
     recordings,
     rooms,
+    sondages,
     webhook,
 )
 
@@ -118,7 +119,7 @@ def create_app(start_background: bool = True) -> FastAPI:
     app = FastAPI(title="OpenDevOps Meet", lifespan=lifespan if start_background else None,
                   docs_url="/api/docs", openapi_url="/api/openapi.json")
     for r in (auth.router, rooms.router, guest.router, recordings.router, files.router, admin.router, webhook.router,
-              classes.router, arriere_plans.router, envois.router):
+              classes.router, arriere_plans.router, envois.router, sondages.router):
         app.include_router(r)
 
     @app.get("/api/health")

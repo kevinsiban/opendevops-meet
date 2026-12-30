@@ -39,6 +39,9 @@ def effacer_seance(db: Session, r: Room) -> None:
     for modele in (SharedFile, WaitingEntry, PresenceCorrection):
         for x in db.scalars(select(modele).where(modele.room_id == r.id)).all():
             db.delete(x)
+    from .db import Sondage
+    for x in db.scalars(select(Sondage).where(Sondage.room_id == r.id, Sondage.classe_id.is_(None))).all():
+        db.delete(x)  # sondages d'une salle de réunion (ceux d'une classe restent dans la classe)
     db.flush()
     db.delete(r)          # invitations, réunions et présences : en cascade
     db.flush()

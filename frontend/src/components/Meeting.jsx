@@ -4,10 +4,12 @@ import {
   useParticipants, usePersistentUserChoices, usePreviewTracks, useRoomContext, useTrackToggle,
 } from '@livekit/components-react';
 import { DisconnectReason, Track } from 'livekit-client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmt } from '../api.js';
 import { Chat, Conference, HandIcon, MeetingContext, useDessin, useMainLevee } from './Conference.jsx';
 import { useConfirm } from './Dialog.jsx';
+import { PanneauSondages, useSondagesReunion } from './Sondages.jsx';
+import { TableauProvider, useBoutonTableau } from './Tableau.jsx';
 import { ChoixEffet, EffetCamera } from './Effets.jsx';
 import { Marque } from './Layout.jsx';
 import { useAppliquer } from '../effets.js';
@@ -232,6 +234,11 @@ function ListeParticipants({ roomId, manage }) {
 }
 
 function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaiting, onUnread, onFermer }) {
+  const { token } = useContext(MeetingContext);
+  const nouveauSondage = useCallback(() => setOnglet('sondages'), [setOnglet]);
+  const sondages = useSondagesReunion(token, nouveauSondage);
+  const sa = sondages.data?.actif;
+  const aRepondre = sa && sa.etat === 'ouvert' && !sa.ma_reponse && !sondages.data?.anime;
   const participants = useParticipants();
   const mains = participants.filter((p) => p.attributes?.main).length;
   const cours = manage && classe;
@@ -242,6 +249,7 @@ function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaitin
         <button role="tab" aria-selected={onglet === 'discussion'} onClick={() => setOnglet('discussion')}>Discussion</button>
         <button role="tab" aria-selected={onglet === 'participants'} onClick={() => setOnglet('participants')}>Participants · {participants.length}</button>
         {cours && <button role="tab" aria-selected={onglet === 'presence'} onClick={() => setOnglet('presence')}>Présents</button>}
+        {(sondages.data?.anime || sa) && <button role="tab" aria-selected={onglet === 'sondages'} onClick={() => setOnglet('sondages')}>Sondages{aRepondre ? ' •' : ''}</button>}
         {manage && (!classe || waiting.length > 0 || onglet === 'attente') && <button role="tab" aria-selected={onglet === 'attente'} onClick={() => setOnglet('attente')}>Attente · {waiting.length}</button>}
         <button className="panneau-fermer" aria-label="Fermer le panneau" onClick={onFermer}>×</button>
       </div>
@@ -249,6 +257,7 @@ function Panneau({ roomId, manage, classe, onglet, setOnglet, waiting, setWaitin
       {onglet === 'participants' && <ListeParticipants roomId={roomId} manage={manage} />}
       {cours && onglet === 'mains' && <MainsLevees roomId={roomId} />}
       {cours && onglet === 'presence' && <PresenceDirecte roomId={roomId} classeId={classe.id} />}
+      {onglet === 'sondages' && <PanneauSondages sondages={sondages} />}
       {manage && onglet === 'attente' && <ListeAttente roomId={roomId} waiting={waiting} setWaiting={setWaiting} />}
     </aside>
   );
@@ -428,6 +437,7 @@ const P = {
   ecran: 'M3 4h18v12H3zM8 20h8M12 16v4',
   discussion: 'M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.5A8 8 0 1 1 21 12z',
   dessin: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  tableau: 'M3 4h18v12H3zM8 21l3-5M16 21l-3-5M7 12l3-3 3 2 4-4',
   rec: 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   participants: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7M22 21v-1a6 6 0 0 0-4-5.6',
 };
@@ -454,11 +464,12 @@ function BascMedia({ source, label, d }) {
   );
 }
 
-function BoutonEcran() {
+function BoutonEcran({ tableau }) {
   const { buttonProps, enabled } = useTrackToggle({ source: Track.Source.ScreenShare, captureOptions: { audio: true, selfBrowserSurface: 'include' } });
   const perms = useLocalParticipantPermissions();
   const sources = perms?.canPublishSources || [];
   if (perms?.canPublish === false || (sources.length && !sources.includes(3))) return null;
+  if (tableau?.ouvert) return null;  // le tableau blanc occupe le partage d'écran
   return <Rond label={enabled ? 'Arrêter le partage d’écran' : 'Partager l’écran'} actif={enabled} d={P.ecran} onClick={buttonProps.onClick} disabled={buttonProps.disabled} />;
 }
 
@@ -469,6 +480,7 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, 
   const rec = useEnregistrement(roomId);
   const [plus, setPlus] = useState(false);
   const ecran = useTrackToggle({ source: Track.Source.ScreenShare, captureOptions: { audio: true, selfBrowserSurface: 'include' } });
+  const tableau = useBoutonTableau();
   return (
     <footer className="meeting-controls">
       <div className="ctrl-gauche">{participants.length} participant{participants.length > 1 ? 's' : ''}</div>
@@ -476,7 +488,9 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, 
         <BascMedia source={Track.Source.Microphone} label="le micro" d={P.micro} />
         <BascMedia source={Track.Source.Camera} label="la caméra" d={P.camera} />
         <MenuEffets effet={effet} />
-        <span className="ctrl-large"><BoutonEcran /></span>
+        <span className="ctrl-large"><BoutonEcran tableau={tableau} /></span>
+        {tableau && <span className="ctrl-large"><Rond label={tableau.ouvert ? 'Fermer le tableau blanc' : tableau.autre ? 'Tableau blanc ouvert par un autre animateur' : 'Ouvrir le tableau blanc'}
+          actif={tableau.ouvert} disabled={tableau.autre} d={P.tableau} onClick={tableau.toggle} /></span>}
         <span className="ctrl-large"><Rond label={main.raised ? 'Baisser la main' : 'Lever la main'} actif={main.raised} onClick={main.toggle}><HandIcon size={22} /></Rond></span>
         {dessin.visible && <span className="ctrl-large"><Rond label={dessin.drawMode ? 'Terminer le dessin' : 'Dessiner sur le partage'} actif={dessin.drawMode} d={P.dessin} onClick={dessin.toggle} /></span>}
         <Rond label="Discussion" actif={onglet === 'discussion'} d={P.discussion} onClick={() => ouvrir('discussion')} badge={nonLus} />
@@ -486,7 +500,8 @@ function Commandes({ roomId, manage, onglet, ouvrir, nonLus, quitter, terminer, 
           </Rond>
           {plus && (
             <span className="plus-menu sombre" role="menu">
-              <button role="menuitem" onClick={() => { ecran.buttonProps.onClick?.(); setPlus(false); }}>{ecran.enabled ? 'Arrêter le partage d’écran' : 'Partager l’écran'}</button>
+              {!tableau?.ouvert && <button role="menuitem" onClick={() => { ecran.buttonProps.onClick?.(); setPlus(false); }}>{ecran.enabled ? 'Arrêter le partage d’écran' : 'Partager l’écran'}</button>}
+              {tableau && !tableau.autre && <button role="menuitem" onClick={() => { tableau.toggle(); setPlus(false); }}>{tableau.ouvert ? 'Fermer le tableau blanc' : 'Ouvrir le tableau blanc'}</button>}
               <button role="menuitem" onClick={() => { main.toggle(); setPlus(false); }}>{main.raised ? 'Baisser la main' : 'Lever la main'}</button>
               {dessin.visible && <button role="menuitem" onClick={() => { dessin.toggle(); setPlus(false); }}>{dessin.drawMode ? 'Terminer le dessin' : 'Dessiner sur le partage'}</button>}
               <button role="menuitem" onClick={() => { ouvrir('participants'); setPlus(false); }}>Participants · {participants.length}</button>
@@ -592,6 +607,7 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
       className="meeting"
     >
       <MeetingContext.Provider value={{ token: conn.token, drawMode, setDrawMode, stats }}>
+      <TableauProvider roomId={roomId} manage={manage} classe={classe}>
         <Suivi stats={stats} />
         {effet && <EffetCamera effet={effet} />}
         {classe && !manage && <ParoleAuto />}
@@ -608,6 +624,7 @@ export function MeetingRoom({ conn, title, roomId, manage, choices, onLeave, bad
           <Commandes roomId={roomId} manage={manage} onglet={onglet} ouvrir={ouvrir} nonLus={nonLus}
             quitter={() => quitter(room)} terminer={terminer} effet={effet} classe={classe} modeCours={modeCours} setModeCours={setModeCours} />
         )}</QuitterContexte>
+      </TableauProvider>
       </MeetingContext.Provider>
     </LiveKitRoom>
   );

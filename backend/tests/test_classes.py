@@ -498,3 +498,65 @@ def test_le_formateur_telecharge_l_enregistrement_depuis_la_classe(app_ctx):
     assert s0["rediffusion"]["etat"] == "disponible" and s0["rediffusion"]["lien"]
     assert f.get(s0["rediffusion"]["lien"]).content == b"video-session"
     assert app_ctx["client"]("formateur2").get(s0["rediffusion"]["lien"]).status_code == 404
+
+
+# --- Sondages -----------------------------------------------------------------------------
+
+def test_sondage_prepare_lance_repondu_et_exporte(app_ctx):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    f = app_ctx["client"]("formateur")
+    c = new_classe(f)
+    seance = c["seances"][0]["id"]
+    assert f.post(f"/api/classes/{c['id']}/sondages", json={"question": "Une seule ?", "options": ["Oui"]}).status_code == 400
+    brouillon = f.post(f"/api/classes/{c['id']}/sondages", json={"question": "Quel module préférez-vous ?",
+                                                                 "options": ["Pods", "Réseau", "Stockage"]}).json()
+    assert brouillon["etat"] == "brouillon"
+    tok_f = f.post(f"/api/rooms/{seance}/start").json()["token"]
+    H = lambda t: {"Authorization": f"Bearer {t}"}  # noqa: E731
+    anon = app_ctx["client"]()
+    vue = anon.get("/api/meeting-sondages", headers=H(tok_f)).json()
+    assert vue["anime"] and [x["id"] for x in vue["brouillons"]] == [brouillon["id"]] and vue["actif"] is None
+    # apprenant externe entré avec le code, apprenant avec compte
+    ext = externe(c)
+    code = f.get(f"/api/classes/{c['id']}").json()["seances"][0]["code_acces"]
+    tok_e = anon.post(f"/api/acces-classe/{ext['lien'].rsplit('/c/', 1)[1]}/seances/{seance}/rejoindre", json={"code": code}).json()["token"]
+    tok_m = app_ctx["client"]("membre").post(f"/api/rooms/{seance}/join").json()["token"]
+    assert anon.post(f"/api/meeting-sondages/{brouillon['id']}/lancer", headers=H(tok_e)).status_code == 403
+    lance = anon.post(f"/api/meeting-sondages/{brouillon['id']}/lancer", headers=H(tok_f)).json()
+    assert lance["etat"] == "ouvert"
+    vue_e = anon.get("/api/meeting-sondages", headers=H(tok_e)).json()
+    assert vue_e["actif"]["question"] == "Quel module préférez-vous ?" and "resultats" not in vue_e["actif"]
+    assert "brouillons" not in vue_e
+    sid = lance["id"]
+    assert anon.put(f"/api/meeting-sondages/{sid}/reponse", json={"choix": [0, 1]}, headers=H(tok_e)).status_code == 400
+    anon.put(f"/api/meeting-sondages/{sid}/reponse", json={"choix": [0]}, headers=H(tok_e))
+    r = anon.put(f"/api/meeting-sondages/{sid}/reponse", json={"choix": [1]}, headers=H(tok_e)).json()  # change d'avis
+    assert r["ma_reponse"] == {"choix": [1], "texte": ""}
+    anon.put(f"/api/meeting-sondages/{sid}/reponse", json={"choix": [1]}, headers=H(tok_m))
+    res = anon.get("/api/meeting-sondages", headers=H(tok_f)).json()["actif"]["resultats"]
+    assert res["total"] == 2 and res["compte"] == [0, 2, 0] and {x["nom"] for x in res["detail"]} == {"Dia Stagiaire", "Moussa Membre"}
+    # résultats montrés à tous, puis fermeture
+    anon.post(f"/api/meeting-sondages/{sid}/montrer", json={"montrer": True}, headers=H(tok_f))
+    vue_e = anon.get("/api/meeting-sondages", headers=H(tok_e)).json()["actif"]
+    assert vue_e["resultats"]["compte"] == [0, 2, 0] and "detail" not in vue_e["resultats"]
+    anon.post(f"/api/meeting-sondages/{sid}/fermer", headers=H(tok_f))
+    assert anon.put(f"/api/meeting-sondages/{sid}/reponse", json={"choix": [2]}, headers=H(tok_m)).status_code == 409
+    # question anonyme, réponse libre, créée et lancée pendant la session, avec compte à rebours
+    q = anon.post("/api/meeting-sondages?lancer=true", json={"question": "Une remarque ?", "type": "texte", "anonyme": True,
+                                                             "duree_s": 30}, headers=H(tok_f)).json()
+    assert q["etat"] == "ouvert" and 0 < q["reste_s"] <= 30
+    anon.put(f"/api/meeting-sondages/{q['id']}/reponse", json={"texte": "Très clair"}, headers=H(tok_e))
+    res = anon.get("/api/meeting-sondages", headers=H(tok_f)).json()["actif"]["resultats"]
+    assert res["textes"] == [{"texte": "Très clair"}] and "detail" not in res
+    # dans la fiche de la classe : sondages posés et export
+    liste = f.get(f"/api/classes/{c['id']}/sondages").json()
+    assert len(liste["poses"]) == 2 and [x["id"] for x in liste["brouillons"]] == [brouillon["id"]]  # reste prête
+    assert liste["poses"][1]["session"]["numero"] == 1
+    wb = load_workbook(BytesIO(f.get(f"/api/classes/{c['id']}/sondages.xlsx").content))
+    assert wb.sheetnames == ["Synthèse", "Réponses"]
+    valeurs = [[c.value for c in row] for row in wb["Réponses"].iter_rows(min_row=2)]
+    assert ["Session 1", "Quel module préférez-vous ?", "Dia Stagiaire", "Réseau"] == valeurs[0][:4]
+    assert valeurs[-1][2] == "anonyme"
+    assert app_ctx["client"]("formateur2").get(f"/api/classes/{c['id']}/sondages").status_code == 404

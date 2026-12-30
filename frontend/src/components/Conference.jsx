@@ -13,6 +13,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useConfirm } from './Dialog.jsx';
 import { taille } from './Recording.jsx';
 import { colorFor, initials } from '../api.js';
+import { NOM_PISTE, TableauEnGrand } from './Tableau.jsx';
 
 export const MeetingContext = createContext({ token: '', drawMode: false, setDrawMode: () => {}, stats: { current: {} } });
 const useMeeting = () => useContext(MeetingContext);
@@ -73,7 +74,7 @@ function Tile() {
 
 const COULEURS = ['#FF6600', '#E5484D', '#669933', '#2F80ED', '#FFFFFF'];
 
-function contentRect(video, box) {
+export function contentRect(video, box) {
   // zone réellement occupée par l'image (affichage « contain »), relative au conteneur
   const b = box.getBoundingClientRect();
   const v = video.getBoundingClientRect();
@@ -240,7 +241,9 @@ function Annotations({ trackRef }) {
 }
 
 export function useDessin() {
-  const { isScreenShareEnabled } = useLocalParticipant();
+  const { isScreenShareEnabled: partage, localParticipant } = useLocalParticipant();
+  // le tableau blanc a ses propres outils : pas de « dessin sur le partage » pour lui
+  const isScreenShareEnabled = partage && localParticipant.getTrackPublication(Track.Source.ScreenShare)?.trackName !== NOM_PISTE;
   const { drawMode, setDrawMode } = useMeeting();
   const confirm = useConfirm();
   useEffect(() => { if (!isScreenShareEnabled) setDrawMode(false); }, [isScreenShareEnabled, setDrawMode]);
@@ -468,7 +471,9 @@ export function Conference() {
               <FocusLayoutContainer>
                 <CarouselLayout tracks={others} orientation={mobile ? 'horizontal' : undefined}><Tile /></CarouselLayout>
                 {focus.source === Track.Source.ScreenShare && isTrackReference(focus)
-                  ? <Annotations trackRef={focus} />
+                  ? (focus.publication.trackName === NOM_PISTE
+                    ? <TableauEnGrand trackRef={focus} contentRect={contentRect} />
+                    : <Annotations trackRef={focus} />)
                   : <FocusLayout trackRef={focus} />}
               </FocusLayoutContainer>
             </div>
