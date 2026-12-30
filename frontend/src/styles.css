@@ -813,3 +813,5 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   .bandeau-envoi.planifie { grid-template-columns: 1fr; }
   .envoi-choisis .field, .envoi-choisis select { width: 100%; }
 }
+.rapport-prog { min-width: 180px; }
+.rapport-prog .barre-envoi { margin-bottom: 4px; }

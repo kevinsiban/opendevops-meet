@@ -19,6 +19,7 @@ import ClasseAcces from './pages/ClasseAcces.jsx';
 import ClasseForm from './pages/ClasseForm.jsx';
 import Classes from './pages/Classes.jsx';
 import ImportApprenants from './pages/ImportApprenants.jsx';
+import RapportEnvois from './pages/RapportEnvois.jsx';
 import RoomForm from './pages/RoomForm.jsx';
 import Rooms from './pages/Rooms.jsx';
 import '@fontsource/inter/400.css';
@@ -50,6 +51,7 @@ createRoot(document.getElementById('root')).render(
             <Route path="/classes/:id/modifier" element={<RequireAuth role="formateur"><ClasseForm /></RequireAuth>} />
             <Route path="/classes/:id/affectation" element={<Affectation />} />
             <Route path="/classes/:id/import" element={<ImportApprenants />} />
+            <Route path="/classes/:id/envois" element={<RapportEnvois />} />
             <Route path="/envois/:id" element={<PageEnvoi />} />
           </Route>
           <Route path="/admin" element={<RequireAuth role="admin"><AdminLayout /></RequireAuth>}>

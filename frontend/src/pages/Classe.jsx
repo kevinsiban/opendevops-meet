@@ -461,6 +461,7 @@ function FicheFormateur({ c, setC }) {
         </div>
         <div className="page-actions">
           <Link className="btn" to={`/classes/${c.id}/modifier`}>Modifier la classe</Link>
+          <Link className="btn" to={`/classes/${c.id}/envois`}>Rapport d’envoi</Link>
           <button className="btn" onClick={archiver}>Archiver</button>
           {c.peut_supprimer && <button className="btn danger" onClick={supprimer}>Supprimer</button>}
           {p && <button className="btn primary" onClick={() => nav(`/reunion/${p.id}`)}>{p.en_cours ? `Rejoindre la session ${p.numero}` : `Démarrer la session ${p.numero}`}</button>}

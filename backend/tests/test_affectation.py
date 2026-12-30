@@ -413,3 +413,32 @@ def test_envoyer_a_des_apprenants_maintenant_ou_plus_tard(app_ctx):
     assert f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": [9999]}).status_code == 404
     assert app_ctx["client"]("formateur2").post(f"/api/classes/{cid}/apprenants/envoyer",
                                                  json={"apprenant_ids": ids[:1]}).status_code == 404
+
+
+def test_rapport_d_envoi_de_la_classe(app_ctx, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app import mailer
+    f = app_ctx["client"]("formateur")
+    c = new_classe(f, apprenants=APPRENANTS[:3], seances=SEANCES[:2])  # 3 inscriptions envoyées
+    cid, ids = c["id"], [a["id"] for a in c["apprenants"]]
+    quand = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[:1], "quand": quand})
+    vrai = mailer._send
+    monkeypatch.setattr(mailer, "_send", lambda to, *a, **k: vrai(to, *a, **k) if to != "a2@client.example"
+                        else (_ for _ in ()).throw(OSError("550 boîte inconnue")))
+    cfg = __import__("app.config", fromlist=["get_settings"]).get_settings().file_envoi
+    monkeypatch.setattr(cfg, "essais", 1)
+    f.post(f"/api/classes/{cid}/apprenants/envoyer", json={"apprenant_ids": ids[1:], "modele": "sessions"})
+    f.post(f"/api/classes/{cid}/apprenants", json=[{"email": "jamais@client.example"}])  # inscription envoyée
+    r = f.get(f"/api/classes/{cid}/rapport-envois").json()
+    res = r["resume"]
+    assert res["lots"] == 4 and res["programmes"] == 1 and res["echecs"] == 1 and res["envoyes"] == 5
+    par = {a["email"]: a for a in r["apprenants"]}
+    assert par["a1@client.example"]["programme_le"] and par["a1@client.example"]["recus"] == 1
+    assert par["a2@client.example"]["etat"] == "echec" and "550" in par["a2@client.example"]["derniere_erreur"]
+    assert par["a3@client.example"]["recus"] == 2 and par["a3@client.example"]["dernier_sujet"].startswith("Vos sessions")
+    csv = f.get(f"/api/classes/{cid}/rapport-envois.csv")
+    lignes = csv.text.lstrip("\ufeff").strip().splitlines()
+    assert len(lignes) == 1 + 7 and "Programmé" in csv.text and "550 boîte inconnue" in csv.text
+    assert app_ctx["client"]("formateur2").get(f"/api/classes/{cid}/rapport-envois").status_code == 404
