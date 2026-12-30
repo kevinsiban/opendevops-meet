@@ -359,7 +359,7 @@ function Emargement({ c, flash }) {
     <section className="card">
       <div className="card-head">
         <h2>Émargement</h2>
-        <select aria-label="Session" value={sel || ''} onChange={(x) => setSel(Number(x.target.value))}>
+        <select aria-label="Session" value={sel || ''} onChange={(x) => setSel(x.target.value)}>
           {possibles.map((s) => <option key={s.id} value={s.id}>Session {s.numero}</option>)}
         </select>
       </div>

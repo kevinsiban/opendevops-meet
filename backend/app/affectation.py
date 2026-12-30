@@ -206,7 +206,7 @@ def grille(db: Session, classe: Classe) -> dict:
     for r in sessions:
         n = occupees(db, r)
         out_sessions.append({
-            "id": r.id, "numero": seance_numero(r), "titre": r.description, "debut": iso(r.debut),
+            "id": r.ref, "numero": seance_numero(r), "titre": r.description, "debut": iso(r.debut),
             "duree_min": r.duree_min, "groupe_id": r.groupe_id, "places": r.places, "affectes": n,
             "attente": len(_attente(r)) if classe.affectation else 0,
             "complete": r.places is not None and n >= r.places,
@@ -218,7 +218,7 @@ def grille(db: Session, classe: Classe) -> dict:
             st = statut(a, r)
             if st:
                 x = _aff(a, r.id)
-                cells[str(r.id)] = {"statut": st, "source": x.source if x else "groupe",
+                cells[r.ref] = {"statut": st, "source": x.source if x else "groupe",
                                     "rang": _rang(r, a) if st == ATTENTE else None}
         lignes.append({"id": a.id, "nom": a.nom, "email": a.email, "organisation": a.organisation,
                        "groupe_id": a.groupe_id, "compte": a.user_id is not None, "a_prevenir": a.a_prevenir,

@@ -50,12 +50,14 @@ export default function RoomForm({ adminBack = false }) {
     api.get('/api/annuaire').then(setAnnuaire).catch(() => {});
     if (editing) {
       api.get(`/api/rooms/${id}`).then((r) => {
+        // ancien lien /salons/<numéro>/modifier : l'adresse est remplacée par la référence
+        if (r.id !== id) { nav(adminBack ? `/admin/salons/${r.id}/modifier` : `/salons/${r.id}/modifier`, { replace: true }); return; }
         setSaved(r);
         api.get(`/api/rooms/${id}/recordings`).then(setRecs).catch(() => {});
         setRoom({ ...r, arriere_plan: r.arriere_plan || '', debut: toLocalInput(r.debut) || defaultStart(), invites: r.invites.map((i) => ({ email: i.email, nom: i.nom })) });
       }).catch((e) => setErr(e.message));
     }
-  }, [id, editing]);
+  }, [id, editing, adminBack, nav]);
 
   const set = (k, v) => setRoom((r) => ({ ...r, [k]: v }));
 

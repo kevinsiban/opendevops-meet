@@ -77,6 +77,8 @@ class Room(Base):
     max_participants: Mapped[int] = mapped_column(Integer, default=20)
     code_acces: Mapped[str] = mapped_column(String(12), default=new_code)
     invite_token: Mapped[str] = mapped_column(String(80), unique=True, index=True, default=new_token)
+    # identifiant public (adresses /salons/<ref>, /reunion/<ref> et API) : le numéro interne n'est jamais montré
+    ref: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_ref)
     lk_room: Mapped[str] = mapped_column(String(80), unique=True, default=lambda: "salon-" + new_token(9))
     annule: Mapped[bool] = mapped_column(Boolean, default=False)
     rappel_envoye: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -391,11 +393,13 @@ def init_db(database_url: str) -> None:
 
 
 def _donner_ref_aux_classes(engine) -> None:
-    """Base existante : une référence aléatoire pour chaque classe qui n'en a pas, et l'index unique."""
+    """Base existante : une référence aléatoire pour chaque classe et chaque salle de réunion qui n'en a pas,
+    et l'index unique."""
     with engine.begin() as conn:
-        for (cid,) in conn.execute(text("SELECT id FROM classes WHERE ref IS NULL OR ref = ''")).all():
-            conn.execute(text("UPDATE classes SET ref = :r WHERE id = :i"), {"r": new_ref(), "i": cid})
-        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_classes_ref ON classes (ref)"))
+        for table in ("classes", "rooms"):
+            for (ident,) in conn.execute(text(f"SELECT id FROM {table} WHERE ref IS NULL OR ref = ''")).all():
+                conn.execute(text(f"UPDATE {table} SET ref = :r WHERE id = :i"), {"r": new_ref(), "i": ident})
+            conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS ix_{table}_ref ON {table} (ref)"))
 
 
 def _add_missing_columns(engine) -> None:

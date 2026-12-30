@@ -34,15 +34,16 @@ def _lot(db: Session, lot_id: int, user: User) -> EnvoiLot:
 
 
 @router.get("/envois")
-def list_envois(classe_id: str | None = None, room_id: int | None = None, actifs: bool = False,
+def list_envois(classe_id: str | None = None, room_id: str | None = None, actifs: bool = False,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Derniers envois d'une classe ou d'une salle de réunion (ou les miens) ; actifs : en cours ou en pause."""
     q = select(EnvoiLot).order_by(EnvoiLot.id.desc()).limit(20)
     if classe_id:  # référence publique de la classe
         c = db.scalar(select(Classe).where(Classe.ref == classe_id))
         q = q.where(EnvoiLot.classe_id == (c.id if c else -1))
-    elif room_id:
-        q = q.where(EnvoiLot.room_id == room_id)
+    elif room_id:  # référence publique de la salle de réunion
+        r = db.scalar(select(Room).where(Room.ref == room_id))
+        q = q.where(EnvoiLot.room_id == (r.id if r else -1))
     elif user.role != "admin":
         q = q.where(EnvoiLot.cree_par == user.id)
     if actifs:

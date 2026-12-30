@@ -44,7 +44,11 @@ export function MemberJoin() {
   const app = useAppareils({ micOff: room?.micros_coupes });
   const effet = useEffet({ cle: `salon-${id}`, defaut: room?.arriere_plan || '', attendre: !room });
 
-  const charger = () => api.get(`/api/rooms/${id}`).then(setRoom).catch((e) => setErr(e.message));
+  const charger = () => api.get(`/api/rooms/${id}`).then((r) => {
+    // ancien lien /reunion/<numéro> : l'adresse est remplacée par la référence de la salle de réunion
+    if (r.id !== id) { nav(`/reunion/${r.id}`, { replace: true }); return; }
+    setRoom(r);
+  }).catch((e) => setErr(e.message));
   useEffect(() => {
     charger();
     return () => clearInterval(timer.current);

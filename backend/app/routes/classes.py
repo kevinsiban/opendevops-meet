@@ -110,7 +110,7 @@ class ApprenantPatch(BaseModel):
 
 class AffectationIn(BaseModel):
     apprenant_id: int
-    room_id: int
+    room_id: str  # référence publique de la session
     affecte: bool  # True : affecter (ou mettre en attente si complète) ; False : retirer
 
 
@@ -173,8 +173,9 @@ def trainer_classe(db: Session, classe_id: str, user: User) -> Classe:
     return c
 
 
-def _seance(db: Session, classe: Classe, room_id: int) -> Room:
-    r = db.get(Room, room_id)
+def _seance(db: Session, classe: Classe, room_id: str | int) -> Room:
+    """Session de la classe, par sa référence publique (ou son numéro interne, pour un appel du serveur)."""
+    r = db.get(Room, room_id) if isinstance(room_id, int) else db.scalar(select(Room).where(Room.ref == room_id))
     if not r or r.classe_id != classe.id or r.annule:
         raise HTTPException(404, "Session introuvable.")
     return r
@@ -243,7 +244,7 @@ def emargement(db: Session, room: Room) -> dict:
                      "duree_min": round(duree / 60), "pourcentage": round(ratio * 100) if ref else 0,
                      "statut": corr.statut if corr else calcule, "statut_calcule": calcule, "corrige": corr is not None})
     compte = {s: sum(1 for r in rows if r["statut"] == s) for s in STATUTS}
-    return {"seance_id": room.id, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
+    return {"seance_id": room.ref, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
             "duree_reelle_min": round(ref / 60), "seuil": classe.seuil_presence, "termine": seance_terminee(room),
             "en_cours": active_meeting(db, room) is not None, "lignes": rows, **compte}
 
@@ -266,7 +267,7 @@ def _rediffusion(db: Session, room: Room) -> dict | None:
 
 
 def seance_out(db: Session, room: Room, *, formateur: bool) -> dict:
-    out = {"id": room.id, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
+    out = {"id": room.ref, "numero": seance_numero(room), "titre": room.description, "debut": iso(room.debut),
            "duree_min": room.duree_min, "statut": room_status(db, room), "en_cours": active_meeting(db, room) is not None,
            "termine": seance_terminee(room), "rediffusion": _rediffusion(db, room),
            "enregistrement_auto": room.enregistrement_auto, "arriere_plan": room.arriere_plan or ""}
@@ -308,9 +309,18 @@ def _prochaine(db: Session, classe: Classe, a: ClasseApprenant | None = None) ->
     return next((r for r in rs if not r.meetings and r.debut and r.debut >= now.replace(hour=0, minute=0)), None)
 
 
+def _ref_room(s: ClasseSupport) -> str | None:
+    from sqlalchemy.orm import object_session
+    if not s.room_id:
+        return None
+    db = object_session(s)
+    r = db.get(Room, s.room_id) if db else None
+    return r.ref if r else None
+
+
 def _support_out(s: ClasseSupport, url: str) -> dict:
     return {"id": s.id, "nom": s.nom, "type": s.type, "taille": s.taille, "auteur": s.auteur,
-            "seance_id": s.room_id, "ajoute_le": iso(s.created_at), "lien": url}
+            "seance_id": _ref_room(s), "ajoute_le": iso(s.created_at), "lien": url}
 
 
 def _supports(db: Session, classe: Classe) -> list[ClasseSupport]:
@@ -379,7 +389,7 @@ def classe_apprenant(db: Session, c: Classe, a: ClasseApprenant, *, externe: boo
     p = _prochaine(db, c, a)
     return {"id": c.ref, "nom": c.nom, "description": c.description, "role": "apprenant", "externe": externe,
             "formateur": c.owner.nom, "moi": {"nom": a.nom or a.email, "email": a.email},
-            "seances": seances, "prochaine": next((x for x in seances if p and x["id"] == p.id), None),
+            "seances": seances, "prochaine": next((x for x in seances if p and x["id"] == p.ref), None),
             "assiduite": par.get(a.id), "supports": [_support_out(x, f"{base}/supports/{x.id}") for x in _supports(db, c)],
             "enregistrement_auto": c.enregistrement_auto, "conservation_jours": get_settings().recordings.conservation_jours}
 
@@ -638,7 +648,7 @@ def add_seances(classe_id: str, data: list[SeanceIn], user: User = Depends(curre
 
 
 @router.patch("/classes/{classe_id}/seances/{room_id}")
-def update_seance(classe_id: str, room_id: int, data: SeancePatch, tasks: BackgroundTasks,
+def update_seance(classe_id: str, room_id: str, data: SeancePatch, tasks: BackgroundTasks,
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -671,7 +681,7 @@ def update_seance(classe_id: str, room_id: int, data: SeancePatch, tasks: Backgr
 
 
 @router.delete("/classes/{classe_id}/seances/{room_id}")
-def cancel_seance(classe_id: str, room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+def cancel_seance(classe_id: str, room_id: str, tasks: BackgroundTasks, user: User = Depends(current_user),
                   db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -831,7 +841,7 @@ def set_affectations(classe_id: str, data: AffectationsIn, user: User = Depends(
     c = trainer_classe(db, classe_id, user)
     AF.activer(db, c)
     apprenants = {a.id: a for a in c.apprenants}
-    sessions = {r.id: r for r in seances_actives(c)}
+    sessions = {r.ref: r for r in seances_actives(c)}
     resultat = []
     for ch in data.changements:
         a, r = apprenants.get(ch.apprenant_id), sessions.get(ch.room_id)
@@ -841,10 +851,10 @@ def set_affectations(classe_id: str, data: AffectationsIn, user: User = Depends(
             raise HTTPException(409, f"La session {seance_numero(r)} a déjà eu lieu ou est en cours : "
                                      "son affectation ne change plus.")
         if ch.affecte:
-            resultat.append({"apprenant_id": a.id, "room_id": r.id, "statut": AF.affecter(db, a, r)})
+            resultat.append({"apprenant_id": a.id, "room_id": r.ref, "statut": AF.affecter(db, a, r)})
         else:
             AF.retirer(db, a, r)
-            resultat.append({"apprenant_id": a.id, "room_id": r.id, "statut": None})
+            resultat.append({"apprenant_id": a.id, "room_id": r.ref, "statut": None})
     _sync_rooms(db, c)
     db.commit()
     return {**AF.grille(db, c), "resultat": resultat}
@@ -1021,13 +1031,13 @@ def _xlsx(contenu: bytes, nom: str) -> StreamingResponse:
 # Émargement --------------------------------------------------------------------------
 
 @router.get("/classes/{classe_id}/seances/{room_id}/emargement")
-def get_emargement(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_emargement(classe_id: str, room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     return {"classe": c.nom, **emargement(db, _seance(db, c, room_id))}
 
 
 @router.put("/classes/{classe_id}/seances/{room_id}/emargement/{apprenant_id}")
-def correct_emargement(classe_id: str, room_id: int, apprenant_id: int, data: CorrectionIn,
+def correct_emargement(classe_id: str, room_id: str, apprenant_id: int, data: CorrectionIn,
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -1049,7 +1059,7 @@ def correct_emargement(classe_id: str, room_id: int, apprenant_id: int, data: Co
 
 
 @router.get("/classes/{classe_id}/seances/{room_id}/emargement.csv")
-def emargement_csv(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def emargement_csv(classe_id: str, room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
     e = emargement(db, _seance(db, c, room_id))
     buf = io.StringIO()
@@ -1067,7 +1077,7 @@ def emargement_csv(classe_id: str, room_id: int, user: User = Depends(current_us
 
 
 @router.get("/classes/{classe_id}/seances/{room_id}/presence-direct")
-async def live_presence(classe_id: str, room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def live_presence(classe_id: str, room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Pendant la session : apprenants connectés et absents à cet instant."""
     c = trainer_classe(db, classe_id, user)
     r = _seance(db, c, room_id)
@@ -1093,12 +1103,11 @@ def _safe_name(name: str) -> str:
 
 
 @router.post("/classes/{classe_id}/supports", status_code=201)
-async def upload_support(classe_id: str, fichier: UploadFile, seance_id: int | None = Form(default=None),
+async def upload_support(classe_id: str, fichier: UploadFile, seance_id: str | None = Form(default=None),
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = trainer_classe(db, classe_id, user)
-    if seance_id is not None:
-        _seance(db, c, seance_id)
-    sup = ClasseSupport(classe_id=c.id, room_id=seance_id, nom=_safe_name(fichier.filename),
+    seance = _seance(db, c, seance_id) if seance_id else None
+    sup = ClasseSupport(classe_id=c.id, room_id=seance.id if seance else None, nom=_safe_name(fichier.filename),
                         type=(fichier.content_type or "application/octet-stream")[:120], auteur=user.nom)
     db.add(sup)
     db.flush()
@@ -1165,7 +1174,7 @@ def _entree(db: Session, a: ClasseApprenant, r: Room) -> dict:
 
 
 @router.post("/acces-classe/{token}/seances/{room_id}/rejoindre")
-def external_join(token: str, room_id: int, data: RejoindreIn | None = None, db: Session = Depends(get_db)):
+def external_join(token: str, room_id: str, data: RejoindreIn | None = None, db: Session = Depends(get_db)):
     """Session démarrée, par le lien personnel : avec le code d'accès de la session, entrée aussitôt ;
     sans code, demande d'accès en salle d'attente (un formateur admet), suivie par /demande/{ticket}."""
     from ..db import WaitingEntry

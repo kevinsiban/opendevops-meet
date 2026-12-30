@@ -62,7 +62,7 @@ def dashboard(_: User = Depends(require_admin), db: Session = Depends(get_db)):
     live = []
     for m in running:
         present = [p for p in m.presences if not p.depart]
-        live.append({"room_id": m.room_id, "nom": m.room.nom, "organisateur": m.room.owner.nom,
+        live.append({"room_id": m.room.ref, "nom": m.room.nom, "organisateur": m.room.owner.nom,
                      "presents": len(present), "max": m.room.max_participants,
                      "depuis": iso(m.debut), "invites_presents": len([p for p in present if p.identity.startswith("invite-")])})
     meetings_month = db.scalars(select(Meeting).where(Meeting.debut >= month_start)).all()
@@ -217,17 +217,17 @@ def _meeting_row(m: Meeting, db: Session | None = None) -> dict:
     recs = []
     if db is not None:
         recs = [recording_out(r) for r in db.scalars(select(Recording).where(Recording.meeting_id == m.id).order_by(Recording.id))]
-    return {"enregistrements": recs, "id": m.id, "salon": m.room.nom, "room_id": m.room_id, "organisateur": m.room.owner.nom,
+    return {"enregistrements": recs, "id": m.id, "salon": m.room.nom, "room_id": m.room.ref, "organisateur": m.room.owner.nom,
             "debut": iso(m.debut), "fin": iso(m.fin), "duree_min": round((end - m.debut).total_seconds() / 60),
             "presents": len({p.identity for p in m.presences}), "en_cours": m.fin is None}
 
 
 @router.get("/history")
-def history(room_id: int | None = None, mois: str | None = None,
+def history(room_id: str | None = None, mois: str | None = None,
             _: User = Depends(require_admin), db: Session = Depends(get_db)):
     q = select(Meeting).order_by(Meeting.debut.desc())
-    if room_id:
-        q = q.where(Meeting.room_id == room_id)
+    if room_id:  # référence publique de la salle de réunion
+        q = q.join(Room, Room.id == Meeting.room_id).where(Room.ref == room_id)
     rows = db.scalars(q.limit(500)).all()
     if mois:  # AAAA-MM
         rows = [m for m in rows if m.debut.strftime("%Y-%m") == mois]

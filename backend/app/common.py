@@ -50,7 +50,7 @@ def room_out(db: Session, room: Room, user: User | None = None, *, full: bool = 
     m = active_meeting(db, room)
     manage = bool(user and can_manage(user, room))
     out = {
-        "id": room.id, "nom": room.nom, "description": room.description, "type": room.type,
+        "id": room.ref, "nom": room.nom, "description": room.description, "type": room.type,
         "debut": iso(room.debut), "duree_min": room.duree_min,
         "organisateur": {"id": room.owner.id, "nom": room.owner.nom},
         "statut": room_status(db, room),

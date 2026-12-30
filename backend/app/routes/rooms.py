@@ -60,14 +60,19 @@ class RoomPatch(BaseModel):
     invites: list[InviteIn] | None = None
 
 
-def load_room(db: Session, room_id: int) -> Room:
-    room = db.get(Room, room_id)
+def room_par_ref(db: Session, ref: str) -> Room | None:
+    """Salle de réunion (ou session de classe) désignée par sa référence publique."""
+    return db.scalar(select(Room).where(Room.ref == ref)) if ref and len(ref) <= 32 else None
+
+
+def load_room(db: Session, room_id: str) -> Room:
+    room = room_par_ref(db, room_id)
     if not room or room.annule:
         raise HTTPException(404, "Salle de réunion introuvable.")
     return room
 
 
-def managed_room(db: Session, room_id: int, user: User) -> Room:
+def managed_room(db: Session, room_id: str, user: User) -> Room:
     room = load_room(db, room_id)
     if not can_manage(user, room):
         # même réponse qu'une salle de réunion inexistante : un organisateur ne voit pas les salles de réunions des autres
@@ -149,7 +154,13 @@ def create_room(data: RoomIn, tasks: BackgroundTasks, user: User = Depends(requi
 
 
 @router.get("/rooms/{room_id}")
-def get_room(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_room(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # ancien lien /salons/<numéro> ou /reunion/<numéro> : accepté pour qui voit déjà la salle de réunion,
+    # qui la reçoit avec sa référence (l'interface remplace alors l'adresse) ; sinon 404 comme avant.
+    if room_id.isdigit() and len(room_id) < 10:
+        ancienne = db.get(Room, int(room_id))
+        if ancienne and not ancienne.annule and (can_see(user, ancienne) or is_invited(user, ancienne)):
+            room_id = ancienne.ref
     room = load_room(db, room_id)
     if not (can_see(user, room) or is_invited(user, room)):
         raise HTTPException(404, "Salle de réunion introuvable.")
@@ -157,7 +168,7 @@ def get_room(room_id: int, user: User = Depends(current_user), db: Session = Dep
 
 
 @router.patch("/rooms/{room_id}")
-def update_room(room_id: int, data: RoomPatch, tasks: BackgroundTasks,
+def update_room(room_id: str, data: RoomPatch, tasks: BackgroundTasks,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     before = (room.nom, room.debut, room.duree_min)
@@ -190,7 +201,7 @@ def update_room(room_id: int, data: RoomPatch, tasks: BackgroundTasks,
 
 
 @router.post("/rooms/{room_id}/notify")
-def resend_invitations(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def resend_invitations(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Renvoie l'invitation à tous les invités (par exemple après un échec d'envoi), par la file d'envoi :
     renvoie le lot, dont la progression se suit sur /api/envois/{lot}."""
     room = managed_room(db, room_id, user)
@@ -203,7 +214,7 @@ def resend_invitations(room_id: int, user: User = Depends(current_user), db: Ses
 
 
 @router.delete("/rooms/{room_id}")
-async def delete_room(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+async def delete_room(room_id: str, tasks: BackgroundTasks, user: User = Depends(current_user),
                       db: Session = Depends(get_db)):
     """Supprime définitivement la salle de réunion : son organisateur ou un administrateur. Elle disparaît aussitôt
     (annulée, liens d'invitation désactivés) ; ensuite, en tâche de fond, les invités d'une réunion à venir sont
@@ -237,7 +248,7 @@ def _token_response(db: Session, room: Room, identity: str, name: str, admin: bo
 
 
 @router.post("/rooms/{room_id}/start")
-async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depends(current_user),
+async def start_meeting(room_id: str, tasks: BackgroundTasks, user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
     """Démarrer la réunion : organisateur de la salle de réunion ou administrateur uniquement.
     Les invités sont prévenus par e-mail que la réunion a commencé (sauf celui qui la démarre)."""
@@ -271,7 +282,7 @@ async def start_meeting(room_id: int, tasks: BackgroundTasks, user: User = Depen
 
 
 @router.post("/rooms/{room_id}/join")
-def join_meeting(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def join_meeting(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Membre invité : rejoint une réunion déjà démarrée, sans salle d'attente."""
     room = load_room(db, room_id)
     manage = can_manage(user, room)
@@ -283,7 +294,7 @@ def join_meeting(room_id: int, user: User = Depends(current_user), db: Session =
 
 
 @router.post("/rooms/{room_id}/end")
-async def end_meeting(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def end_meeting(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     m = active_meeting(db, room)
     if m:
@@ -303,7 +314,7 @@ async def end_meeting(room_id: int, user: User = Depends(current_user), db: Sess
 # Salle d'attente -------------------------------------------------------------
 
 @router.get("/rooms/{room_id}/waiting")
-def waiting_list(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def waiting_list(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     m = active_meeting(db, room)
     if not m:
@@ -314,7 +325,7 @@ def waiting_list(room_id: int, user: User = Depends(current_user), db: Session =
 
 
 @router.post("/rooms/{room_id}/waiting/{entry_id}/{decision}")
-def decide(room_id: int, entry_id: int, decision: Literal["admettre", "refuser"],
+def decide(room_id: str, entry_id: int, decision: Literal["admettre", "refuser"],
            user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     w = db.get(WaitingEntry, entry_id)
@@ -328,7 +339,7 @@ def decide(room_id: int, entry_id: int, decision: Literal["admettre", "refuser"]
 # Modération ------------------------------------------------------------------
 
 @router.get("/rooms/{room_id}/participants")
-async def participants(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def participants(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = managed_room(db, room_id, user)
     return await get_livekit().list_participants(room)
 
@@ -337,7 +348,7 @@ PAROLE = {"donner-parole": (["camera", "microphone"], "micro-camera"), "donner-m
 
 
 @router.post("/rooms/{room_id}/participants/{identity}/{action}")
-async def moderate(room_id: int, identity: str,
+async def moderate(room_id: str, identity: str,
                    action: Literal["exclure", "couper-micro", "baisser-main", "autoriser-ecran", "retirer-ecran",
                                    "donner-parole", "donner-micro", "reprendre-parole"],
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -374,7 +385,7 @@ class ModeCoursIn(BaseModel):
 
 
 @router.post("/rooms/{room_id}/mode-cours")
-async def set_mode_cours(room_id: int, data: ModeCoursIn, user: User = Depends(current_user),
+async def set_mode_cours(room_id: str, data: ModeCoursIn, user: User = Depends(current_user),
                          db: Session = Depends(get_db)):
     """Active ou coupe le mode cours pendant la session : les participants qui ne gèrent pas
     la réunion perdent (ou retrouvent) le droit de publier. Les formateurs gardent tous leurs droits."""

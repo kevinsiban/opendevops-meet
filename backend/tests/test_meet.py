@@ -592,6 +592,9 @@ def test_suppression_definitive_d_une_salle_de_reunion(app_ctx):
     orga, admin, anon = app_ctx["client"]("orga"), app_ctx["client"]("admin"), app_ctx["client"]()
     room = new_room(orga, type="permanent", debut=None)
     garde = new_room(orga, nom="Salle conservée")
+    db = SessionLocal()
+    numero = db.query(Room).filter_by(ref=room["id"]).one().id  # numéro interne, pour vérifier l'effacement
+    db.close()
     orga.post(f"/api/rooms/{room['id']}/start")
     orga.post(f"/api/rooms/{room['id']}/recording/start")
     assert orga.delete(f"/api/rooms/{room['id']}").status_code == 409              # réunion en cours
@@ -609,14 +612,39 @@ def test_suppression_definitive_d_une_salle_de_reunion(app_ctx):
     assert anon.get(f"/api/guest/{room['lien'].rsplit('/', 1)[1]}").status_code in (404, 410)
     db = SessionLocal()
     try:
-        assert db.get(Room, room["id"]) is None
-        assert db.query(Meeting).filter(Meeting.room_id == room["id"]).count() == 0
+        assert db.get(Room, numero) is None
+        assert db.query(Meeting).filter(Meeting.room_id == numero).count() == 0
         assert db.query(Recording).count() == 0
-        assert db.query(RoomInvite).filter(RoomInvite.room_id == room["id"]).count() == 0
-        assert db.get(Room, garde["id"]) is not None
+        assert db.query(RoomInvite).filter(RoomInvite.room_id == numero).count() == 0
+        assert db.query(Room).filter_by(ref=garde["id"]).first() is not None
     finally:
         db.close()
     # réunion programmée à venir : les invités sont prévenus ; l'administrateur supprime la salle d'un autre
     assert admin.delete(f"/api/rooms/{garde['id']}").status_code == 200
     assert sum(1 for x in mails(app_ctx["tmp"]) if x["Subject"].startswith("Réunion annulée")) == 2
     assert [r["id"] for r in admin.get("/api/admin/rooms").json()] == []
+
+
+def test_reference_publique_de_la_salle_de_reunion(app_ctx):
+    """L'adresse d'une salle de réunion porte une référence aléatoire, pas son numéro interne."""
+    import re
+
+    from app.db import Room, SessionLocal
+    orga = app_ctx["client"]("orga")
+    room = new_room(orga)
+    assert re.fullmatch(r"[a-z0-9]{22}", room["id"]) and room["id"] != new_room(orga)["id"]
+    db = SessionLocal()
+    numero = db.query(Room).filter_by(ref=room["id"]).one().id
+    db.close()
+    assert orga.get(f"/api/rooms/{room['id']}").json()["id"] == room["id"]
+    assert orga.get(f"/api/rooms/{numero}").json()["id"] == room["id"]       # ancien lien : renvoie la référence
+    assert app_ctx["client"]("orga2").get(f"/api/rooms/{numero}").status_code == 404
+    assert orga.post(f"/api/rooms/{numero}/start").status_code == 404
+    assert orga.patch(f"/api/rooms/{numero}", json={"nom": "Pirate"}).status_code == 404
+    assert any(x["id"] == room["id"] for x in orga.get("/api/rooms").json())
+    lots = orga.get(f"/api/envois?room_id={room['id']}").json()
+    assert lots and lots[0]["room_id"] == room["id"]
+    orga.post(f"/api/rooms/{room['id']}/start")
+    orga.post(f"/api/rooms/{room['id']}/end")
+    h = app_ctx["client"]("admin").get(f"/api/admin/history?room_id={room['id']}").json()
+    assert len(h) == 1 and h[0]["room_id"] == room["id"]

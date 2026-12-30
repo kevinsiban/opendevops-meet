@@ -61,11 +61,11 @@ def test_groupes_et_sessions(app_ctx):
     g = f.get(f"/api/classes/{cid}/affectations").json()
     assert [nb(g, r)["affectes"] for r in s] == [3, 3, 3, 6]
     a1 = next(x for x in g["apprenants"] if x["email"] == "a1@client.example")
-    assert sorted(int(k) for k in a1["sessions"]) == sorted([s[0], s[1], s[3]])
+    assert sorted(a1["sessions"]) == sorted([s[0], s[1], s[3]])
     # changer de groupe recalcule les sessions « groupe »
     g = f.patch(f"/api/classes/{cid}/apprenants/{a1['id']}", json={"groupe_id": gb}).json()
     a1 = next(x for x in g["apprenants"] if x["id"] == a1["id"])
-    assert sorted(int(k) for k in a1["sessions"]) == sorted([s[2], s[3]])
+    assert sorted(a1["sessions"]) == sorted([s[2], s[3]])
     assert f.post(f"/api/classes/{cid}/groupes", json={"nom": "a"}).status_code == 409
     # supprimer un groupe : ses sessions s'ouvrent à tous
     g = f.delete(f"/api/classes/{cid}/groupes/{gb}").json()

@@ -34,8 +34,8 @@ def active_recording(db: Session, room: Room) -> Recording | None:
     return db.scalar(select(Recording).where(Recording.room_id == room.id, Recording.statut == "en_cours"))
 
 
-def _managed(db: Session, room_id: int, user: User) -> Room:
-    room = db.get(Room, room_id)
+def _managed(db: Session, room_id: str, user: User) -> Room:
+    room = db.scalar(select(Room).where(Room.ref == room_id))
     if not room or room.annule or not can_manage(user, room):
         raise HTTPException(404, "Salle de réunion introuvable.")
     return room
@@ -68,20 +68,20 @@ async def stop_for(db: Session, room: Room) -> None:
 
 
 @router.post("/rooms/{room_id}/recording/start")
-async def start(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def start(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = _managed(db, room_id, user)
     return recording_out(await start_for(db, room, user))
 
 
 @router.post("/rooms/{room_id}/recording/stop")
-async def stop(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def stop(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = _managed(db, room_id, user)
     await stop_for(db, room)
     return {"ok": True}
 
 
 @router.get("/rooms/{room_id}/recordings")
-def list_for_room(room_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_for_room(room_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     room = _managed(db, room_id, user)
     rows = db.scalars(select(Recording).where(Recording.room_id == room.id).order_by(Recording.id.desc()))
     return [recording_out(r) for r in rows]

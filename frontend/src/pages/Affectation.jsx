@@ -80,7 +80,7 @@ function Grille({ g, changer, appliquer, filtres }) {
     .map((gr) => ({ ...gr, apprenants: filtres(g.apprenants).filter((a) => (a.groupe_id ?? null) === gr.id) }))
     .filter((gr) => gr.apprenants.length);
   const affecterGroupe = (gr) => {
-    const rid = Number(pourGroupe[gr.cle]);
+    const rid = pourGroupe[gr.cle];
     if (!rid) return;
     changer(gr.apprenants.filter((a) => !a.sessions[String(rid)]).map((a) => ({ apprenant_id: a.id, room_id: rid, affecte: true })));
   };
@@ -166,7 +166,7 @@ function ParSession({ g, changer, filtres }) {
     <li className="puce" draggable onDragStart={(e) => e.dataTransfer.setData('application/json', JSON.stringify({ aid: a.id, de }))}>
       <span className="puce-ini" aria-hidden="true">{initiales(a)}</span><span className="puce-nom" title={a.email}>{court(a)}</span>
       <select className="puce-menu" aria-label={`Déplacer ${a.nom || a.email}`} value="" onChange={(e) => {
-        const v = e.target.value; deplacer(a.id, de, v === 'retirer' ? null : Number(v));
+        const v = e.target.value; deplacer(a.id, de, v === 'retirer' ? null : v);
       }}>
         <option value="">⋯</option>
         {g.sessions.filter((s) => s.id !== de && !s.termine && !a.sessions[String(s.id)]).map((s) => <option key={s.id} value={s.id}>{de ? 'Déplacer vers' : 'Affecter à'} la session {s.numero}</option>)}

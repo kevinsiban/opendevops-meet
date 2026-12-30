@@ -43,7 +43,7 @@ def info(token: str, db: Session = Depends(get_db), user: User | None = Depends(
         "demarre": m is not None, "nb_presents": len([p for p in m.presences if not p.depart]) if m else 0,
         "arriere_plan": room.arriere_plan or "",
         # un membre connecté et invité (ou l'organisateur) passe par son compte, sans code
-        "compte": ({"room_id": room.id, "gerer": can_manage(user, room)}
+        "compte": ({"room_id": room.ref, "gerer": can_manage(user, room)}
                    if user and (can_manage(user, room) or is_invited(user, room)) else None),
     }
 

@@ -135,7 +135,8 @@ def test_emargement_present_partiel_absent_et_correction(app_ctx):
     f.post(f"/api/rooms/{seance}/start")
     ext = next(a for a in c["apprenants"] if a["email"] == "stagiaire@client.example")
     db = SessionLocal()
-    m = db.query(Meeting).filter_by(room_id=seance).one()
+    from app.db import Room
+    m = db.query(Meeting).join(Room, Room.id == Meeting.room_id).filter(Room.ref == seance).one()
     t0 = utcnow() - timedelta(minutes=100)
     m.debut = t0
     m.fin = t0 + timedelta(minutes=100)
@@ -393,7 +394,7 @@ def test_suppression_d_un_compte(app_ctx):
     db = SessionLocal()
     try:
         assert db.get(User, ids["orga"]) is None
-        assert db.get(Room, salle["id"]).owner_id == ids["admin"]
+        assert db.query(Room).filter_by(ref=salle["id"]).one().owner_id == ids["admin"]
         assert db.query(ClasseFormateur).filter(ClasseFormateur.user_id == ids["orga"]).count() == 0
         assert db.query(ClasseApprenant).filter(ClasseApprenant.user_id == ids["orga"]).count() == 0
     finally:

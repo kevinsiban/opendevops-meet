@@ -25,6 +25,10 @@ Visioconférence interne d'OpenDevOps, construite sur le serveur média open sou
 
 Ces règles sont appliquées par l'API, et pas seulement masquées dans l'interface. Les tests automatiques les vérifient (`backend/tests`).
 
+## Adresses des salles de réunions et des classes
+
+Les adresses portent une référence aléatoire de 22 caractères, pas un numéro : `/salons/<référence>/modifier`, `/reunion/<référence>`, `/classes/<référence>`. On ne peut pas en déduire celle d’une autre salle ou d’une autre classe, et les droits d’accès restent vérifiés. Les salles et classes existantes reçoivent leur référence au premier démarrage. Un ancien lien par numéro ouvre encore la page pour qui y a déjà accès, puis l’adresse est remplacée par la référence.
+
 ## Classes virtuelles
 
 Menu **Mes classes**. L’adresse d’une classe porte une référence aléatoire (`/classes/hncvxxaxzfgaf54ejabjaz`), pas son numéro : on ne peut pas en déduire celle d’une autre classe. Un ancien lien `/classes/<numéro>`, déjà envoyé par e-mail, ouvre encore la classe pour ses formateurs et ses inscrits, puis l’adresse est remplacée par la référence. Une classe est créée par un **formateur** ou un **administrateur** ; ses co-formateurs (comptes formateur ou administrateur) la gèrent aussi.
