@@ -181,7 +181,7 @@ function Seances({ c, setC, flash }) {
                     {!s.termine && s.code_acces ? ` · code ${s.code_acces}` : ''}
                     {groupes ? ` · ${s.groupe_id ? `groupe ${nomGroupe(s.groupe_id)}` : 'tous'} · ${s.affectes}${s.places ? ` / ${s.places} places` : ' affectés'}` : ''}</div></td>
                   <td data-label="Présents">{s.termine ? `${s.presents ?? 0} / ${c.affectation ? s.affectes : c.apprenants.length}` : s.en_cours ? <span className="badge live">En cours</span> : <span className="muted small">à venir</span>}</td>
-                  <td data-label="Rediffusion">{s.rediffusion ? <Rediffusion r={s.rediffusion} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
+                  <td data-label="Rediffusion">{s.rediffusion ? <Rediffusion r={s.rediffusion} lien={s.rediffusion.lien} /> : <span className="muted small">{s.enregistrement_auto && !s.termine ? 'enregistrement auto' : '—'}</span>}</td>
                   <td className="pile-actions"><span className="acts">
                     {(s.en_cours || s.id === prochaine) && <button className="btn small primary" onClick={() => nav(`/reunion/${s.id}`)}>{s.en_cours ? 'Rejoindre' : 'Démarrer'}</button>}
                     {!s.termine && !s.en_cours && <button className="btn small" onClick={() => setEdit({ id: s.id, debut: toLocalInput(s.debut), duree_min: s.duree_min, titre: s.titre, groupe_id: s.groupe_id ?? '', places: s.places ?? '' })}>Modifier</button>}

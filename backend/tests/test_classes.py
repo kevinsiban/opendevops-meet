@@ -483,3 +483,18 @@ def test_sans_le_code_le_formateur_admet_l_apprenant(app_ctx):
     w = f.get(f"/api/rooms/{seance}/waiting").json()[0]
     f.post(f"/api/rooms/{seance}/waiting/{w['id']}/refuser")
     assert anon.get(f"/api/acces-classe/{token}/demande/{d['ticket']}").json()["statut"] == "refuse"
+
+
+def test_le_formateur_telecharge_l_enregistrement_depuis_la_classe(app_ctx):
+    from test_meet import _egress_ended
+    f, anon = app_ctx["client"]("formateur"), app_ctx["client"]()
+    c = new_classe(f)
+    seance = c["seances"][0]["id"]
+    f.post(f"/api/rooms/{seance}/start")
+    f.post(f"/api/rooms/{seance}/end")
+    (app_ctx["tmp"] / "recordings" / "session-1.mp4").write_bytes(b"video-session")
+    _egress_ended(anon, "EG_1", "session-1.mp4")
+    s0 = f.get(f"/api/classes/{c['id']}").json()["seances"][0]
+    assert s0["rediffusion"]["etat"] == "disponible" and s0["rediffusion"]["lien"]
+    assert f.get(s0["rediffusion"]["lien"]).content == b"video-session"
+    assert app_ctx["client"]("formateur2").get(s0["rediffusion"]["lien"]).status_code == 404

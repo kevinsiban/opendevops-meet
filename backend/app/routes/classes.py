@@ -272,6 +272,9 @@ def seance_out(db: Session, room: Room, *, formateur: bool) -> dict:
            "termine": seance_terminee(room), "rediffusion": _rediffusion(db, room),
            "enregistrement_auto": room.enregistrement_auto, "arriere_plan": room.arriere_plan or ""}
     if formateur:
+        if out["rediffusion"] and out["rediffusion"]["etat"] == "disponible":
+            # téléchargement direct de l'enregistrement depuis la fiche de la classe (formateurs)
+            out["rediffusion"]["lien"] = f"/api/recordings/{out['rediffusion']['id']}/download"
         out["groupe_id"], out["places"] = room.groupe_id, room.places
         out["code_acces"] = room.code_acces  # à donner à un apprenant qui n'a plus son e-mail
         out["affectes"] = AF.occupees(db, room)
